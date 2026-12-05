@@ -1,0 +1,13 @@
+rules_version = '2';
+
+// Walkie Talkie clips are uploaded, validated and downloaded ONLY through the authenticated
+// `walkieMedia` Cloud Function, which checks current RTDB room membership and host moderation.
+// Storage Rules cannot query Realtime Database membership, so clients get no direct access at all.
+// The Admin SDK used by Cloud Functions bypasses these rules.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

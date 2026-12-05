@@ -1,0 +1,122 @@
+"use client";
+import { useRouter } from "next/navigation";
+import { useRef, useState, type FormEvent } from "react";
+import { MAX_ACCURACY_M, MAX_JOIN_DISTANCE_M } from "@shared/constants";
+import { normalizeRoomCode } from "@shared/rules";
+import type { EntryMode } from "@shared/types";
+import { ENTRY_HELP, ENTRY_OPTIONS } from "@/features/rooms/entry";
+import { AppShell } from "@/components/AppShell";
+import { Button, Card, EmptyState, ErrorNotice, Field, Notice, Segmented } from "@/components/ui";
+import { RequireAuth } from "@/features/auth/RequireAuth";
+import { useLocatedCommand, type LocatedPhase } from "@/features/locations/locatedCommand";
+import { newRequestId } from "@/features/rooms/joinFlow";
+import { roomsCmd } from "@/lib/repositories/commands";
+
+/** Live, honest progress: real measured accuracy only (no invented percentages). */
+function LocatingStatus({ phase, sending, onCancel }: { phase: LocatedPhase; sending: string; onCancel: () => void }) {
+  if (phase.k === "idle") return null;
+  if (phase.k === "sending") return <Notice tone="wait" title={sending} role="status" />;
+  return (
+    <Notice tone="wait" role="status" title="Getting your location…">
+      <p>{phase.bestAccuracyM === null ? "Waiting for the first reading from your device." : `Best reading so far: ±${Math.round(phase.bestAccuracyM)} m (needs ±${MAX_ACCURACY_M} m or better).`} Nothing is sent until a qualifying reading arrives (up to 20 s).</p>
+      <Button variant="outline" className="mt-2" onClick={onCancel}>Cancel</Button>
+    </Notice>
+  );
+}
+
+function Convoy() {
+  const router = useRouter();
+  const [tab, setTab] = useState<"join" | "create">("join");
+  const [name, setName] = useState("");
+  const [entry, setEntry] = useState<EntryMode>("approvalRequired");
+  const [code, setCode] = useState("");
+  const [nearby, setNearby] = useState<Array<{ roomId: string; name: string; code: string; hostDisplayName: string }> | null>(null);
+  const requestId = useRef(newRequestId()); // stable across retries => no duplicate rooms
+  const create = useLocatedCommand();
+  const join = useLocatedCommand();
+  const find = useLocatedCommand();
+
+  async function doCreate() {
+    // requestId stays the same across retries, so a retry after an uncertain response returns the same room.
+    const r = await create.run((fix) => roomsCmd.create(name.trim(), entry, fix, requestId.current));
+    if (r) router.push(`/room/${r.roomId}`);
+  }
+
+  async function onJoinCode(e: FormEvent) {
+    e.preventDefault();
+    const c = normalizeRoomCode(code);
+    if (!c) { join.setError({ code: "INVALID_INPUT", message: "Room codes are 6 letters/numbers.", action: "Check the code.", saved: "nothing" }); return; }
+    const r = await join.run((fix) => roomsCmd.requestJoin({ via: "code", code: c, fix }));
+    if (r) router.push(`/room/${r.roomId}`);
+  }
+
+  return (
+    <AppShell title="Convoy" subtitle="Ride together with a shared route">
+      <div className="flex flex-col gap-4">
+        <Segmented legend="What do you want to do?" value={tab} onChange={setTab} options={[{ value: "join", label: "Join a room" }, { value: "create", label: "Create a room" }]} />
+        {tab === "create" ? (
+          <Notice tone="info" title="Location needed">
+            Creating a room records your position as the host&apos;s: one fresh reading accurate to ±{MAX_ACCURACY_M} m or better. Others then join near you.
+          </Notice>
+        ) : (
+          <Notice tone="info" title="Location needed">
+            A first-time join needs one fresh reading accurate to ±{MAX_ACCURACY_M} m or better, and you must be within {MAX_JOIN_DISTANCE_M} m of the host. Accuracy is how certain your reading is; the {MAX_JOIN_DISTANCE_M} m is your actual distance to the host. Already verified members rejoin without this check. Browsers cannot detect spoofed GPS, so this check protects honest users only.
+          </Notice>
+        )}
+
+        {tab === "create" ? (
+          <Card aria-label="Create room">
+            <form onSubmit={(e) => { e.preventDefault(); void doCreate(); }} className="flex flex-col gap-4">
+              <Field label="Room name" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} required />
+              <Segmented legend="Who can join?" value={entry} onChange={setEntry} options={ENTRY_OPTIONS} />
+              <p className="text-sm text-secondary">{ENTRY_HELP[entry]}</p>
+              <Button type="submit" size="lg" disabled={!name.trim() || create.busy} busy={create.busy}>Create room here</Button>
+              <LocatingStatus phase={create.phase} sending="Creating the room…" onCancel={create.cancel} />
+              {create.error && !create.busy ? <ErrorNotice error={create.error} onRetry={() => void doCreate()} /> : null}
+            </form>
+          </Card>
+        ) : (
+          <>
+            <Card aria-label="Join with code">
+              <form onSubmit={onJoinCode} className="flex flex-col gap-4">
+                <Field label="Room code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} autoCapitalize="characters" autoComplete="off" maxLength={6} hint="6 characters from the host" />
+                <Button type="submit" size="lg" busy={join.busy} disabled={join.busy}>Request to join</Button>
+                <LocatingStatus phase={join.phase} sending="Sending your join request…" onCancel={join.cancel} />
+                {join.error && !join.busy ? <ErrorNotice error={join.error} /> : null}
+              </form>
+            </Card>
+            <Card aria-label="Nearby rooms">
+              <div className="flex flex-col gap-3">
+                <p className="font-semibold">Rooms near you (about 200 m)</p>
+                <Button variant="outline" busy={find.busy} disabled={find.busy} onClick={async () => {
+                  const r = await find.run((fix) => roomsCmd.findNearby(fix));
+                  if (r) setNearby(r.rooms);
+                }}>Find nearby rooms</Button>
+                <LocatingStatus phase={find.phase} sending="Looking for rooms near you…" onCancel={find.cancel} />
+                {find.error && !find.busy ? <ErrorNotice error={find.error} /> : null}
+                {nearby && nearby.length === 0 ? <EmptyState title="No active rooms found nearby">Ask the host for the room code, or make sure their room page is open with location on.</EmptyState> : null}
+                {nearby?.length ? (
+                  <ul className="flex flex-col gap-2">
+                    {nearby.map((r) => (
+                      <li key={r.roomId} className="flex flex-wrap items-center justify-between gap-2 rounded-small border border-outline p-3">
+                        <span><strong>{r.name}</strong><br /><span className="text-sm text-secondary">Host {r.hostDisplayName} · code {r.code}</span></span>
+                        <Button busy={join.busy} onClick={async () => {
+                          const res = await join.run((fix) => roomsCmd.requestJoin({ via: "discovery", roomId: r.roomId, fix }));
+                          if (res) router.push(`/room/${res.roomId}`);
+                        }}>Request to join</Button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            </Card>
+          </>
+        )}
+      </div>
+    </AppShell>
+  );
+}
+
+export default function Page() {
+  return <RequireAuth><Convoy /></RequireAuth>;
+}

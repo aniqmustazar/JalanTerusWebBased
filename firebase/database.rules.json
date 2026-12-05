@@ -1,0 +1,140 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "profiles": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid"
+      }
+    },
+
+    "userRooms": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid"
+      }
+    },
+
+    "users": {
+      "$uid": {
+        "pushTokens": {
+          ".read": "auth != null && auth.uid === $uid",
+          "$tokenKey": {
+            ".write": "auth != null && auth.uid === $uid && $tokenKey.length <= 64",
+            ".validate": "newData.hasChildren(['token', 'createdAt'])",
+            "token": { ".validate": "newData.isString() && newData.val().length > 20 && newData.val().length <= 4096" },
+            "createdAt": { ".validate": "newData.val() === now" },
+            "standalone": { ".validate": "newData.isBoolean()" },
+            "$other": { ".validate": false }
+          }
+        }
+      }
+    },
+
+    "rooms": {
+      "$roomId": {
+        "meta": {
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'"
+        },
+        "participants": {
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'",
+          "$uid": {
+            ".read": "auth != null && auth.uid === $uid"
+          }
+        },
+        "verifiedMembers": {
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'",
+          "$uid": {
+            ".read": "auth != null && auth.uid === $uid"
+          }
+        },
+        "joinRequests": {
+          ".read": "auth != null && root.child('rooms').child($roomId).child('meta').child('hostUid').val() === auth.uid && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'",
+          "$uid": {
+            ".read": "auth != null && auth.uid === $uid"
+          }
+        },
+        "presence": {
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'",
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && root.child('rooms').child($roomId).child('meta').child('status').val() === 'active'",
+            ".validate": "newData.hasChildren(['state', 'lastChanged'])",
+            "state": { ".validate": "newData.val() === 'connected' || newData.val() === 'disconnected'" },
+            "lastChanged": { ".validate": "newData.val() === now" },
+            "$other": { ".validate": false }
+          }
+        },
+        "locations": {
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'",
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && (!newData.exists() || (root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && root.child('rooms').child($roomId).child('meta').child('status').val() === 'active'))",
+            ".validate": "newData.hasChildren(['lat', 'lng', 'accuracy', 'ageMs', 'ts'])",
+            "lat": { ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90" },
+            "lng": { ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180" },
+            "accuracy": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000" },
+            "heading": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 360" },
+            "ageMs": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 600000" },
+            "ts": { ".validate": "newData.val() === now" },
+            "$other": { ".validate": false }
+          }
+        },
+        "route": {
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'"
+        },
+        "proposals": {
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'"
+        },
+        "rounds": {
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'",
+          ".indexOn": ["openedAt"]
+        },
+        "sos": {
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'"
+        },
+        "sosResponses": {
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'"
+        },
+        "voice": {
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'"
+        },
+        "walkie": {
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'",
+          ".indexOn": ["createdAt", "expiresAt"]
+        }
+      }
+    },
+
+    "copilotSessions": {
+      ".indexOn": ["meta/updatedAt"],
+      "$sessionId": {
+        "meta": {
+          ".read": "auth != null && (data.child('driverUid').val() === auth.uid || data.child('copilotUid').val() === auth.uid)"
+        },
+        "driverFix": {
+          ".write": "auth != null && root.child('copilotSessions').child($sessionId).child('meta').child('driverUid').val() === auth.uid && (root.child('copilotSessions').child($sessionId).child('meta').child('status').val() === 'openSlot' || root.child('copilotSessions').child($sessionId).child('meta').child('status').val() === 'occupied')",
+          ".validate": "newData.hasChildren(['lat', 'lng', 'accuracy', 'ageMs', 'ts'])",
+          "lat": { ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90" },
+          "lng": { ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180" },
+          "accuracy": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000" },
+          "heading": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 360" },
+          "ageMs": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 600000" },
+          "ts": { ".validate": "newData.val() === now" },
+          "$other": { ".validate": false }
+        },
+        "route": {
+          ".read": "auth != null && (root.child('copilotSessions').child($sessionId).child('meta').child('driverUid').val() === auth.uid || root.child('copilotSessions').child($sessionId).child('meta').child('copilotUid').val() === auth.uid)"
+        }
+      }
+    },
+
+    "discoveryIndex": {
+      ".indexOn": ["geohash"]
+    },
+
+    "rateLimits": {
+      "$bucket": {
+        ".indexOn": ["start"]
+      }
+    }
+  }
+}

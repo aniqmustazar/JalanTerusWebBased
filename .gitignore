@@ -1,0 +1,59 @@
+# dependencies
+node_modules/
+firebase/functions/node_modules/
+
+# builds and caches
+.next/
+out/
+build/
+firebase/functions/lib/
+*.tsbuildinfo
+next-env.d.ts
+.vercel/
+
+# environment files: keep only the examples
+.env
+.env.*
+!.env.example
+firebase/functions/.env
+firebase/functions/.env.*
+!firebase/functions/.env.example
+firebase/functions/.secret.local
+*.local
+
+# credentials / service accounts / keys (never commit)
+*serviceAccount*.json
+*service-account*.json
+*-firebase-adminsdk-*.json
+credentials*.json
+google-services.json
+GoogleService-Info.plist
+*.pem
+*.key
+*.p12
+
+# Firebase CLI local state
+firebase/.firebaserc
+firebase/.firebase/
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+database-debug.log
+storage-debug.log
+pubsub-debug.log
+ui-debug.log
+firestore-debug.log
+
+# logs and OS files
+npm-debug.log*
+yarn-error.log*
+*.log
+.DS_Store
+Thumbs.db
+
+# private exports
+exports/
+*.export.json
+
+# local Claude settings
+.claude/settings.local.json

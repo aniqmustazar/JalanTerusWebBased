@@ -1,0 +1,224 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { onCall } from "firebase-functions/v2/https";
+import { z } from "zod";
+import { MAX_STOPS, ROUTE_ORIGIN_MAX_AGE_MS } from "../../../../shared/constants";
+import { applyRouteChange, hostFixAgeMs } from "../../../../shared/rules";
+import type { CopilotMeta, CopilotRoute, LatLng, MemberLocation, Place, RouteChange, RouteGeometry, TravelMode } from "../../../../shared/types";
+import { callableOpts, db, now, ROUTES_KEY } from "../core/admin";
+import { fail, logSafe, wrapUnexpected } from "../core/errors";
+import { getCopilotMeta, requireUser } from "../core/guards";
+import { rateLimit } from "../core/rateLimit";
+import { readStoredRoute } from "../core/routeStore";
+import { ChangeInput, Id, LatLngSchema, parse, PlaceId, TravelModeSchema } from "../core/schemas";
+import { computeRoute, resolvePlace } from "../providers/google";
+
+const JoinToken = z.string().regex(/^[A-Za-z0-9_-]{32,64}$/);
+/** Route version the caller's change was based on; a newer stored route rejects the change (ROUTE_CHANGED). */
+const BaseVersion = z.number().int().min(0).max(1_000_000);
+
+const Input = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("create") }),
+  z.object({ action: z.literal("getToken"), sessionId: Id }),
+  z.object({ action: z.literal("join"), sessionId: Id, joinToken: JoinToken }),
+  z.object({
+    action: z.literal("setRoute"), sessionId: Id, origin: LatLngSchema, destinationPlaceId: PlaceId,
+    stopPlaceIds: z.array(PlaceId).max(MAX_STOPS).default([]), travelMode: TravelModeSchema, baseVersion: BaseVersion,
+  }),
+  // Owner decision (5 Dec 2026): the current passenger (or the driver) changes destination/stops directly — no driver approval.
+  z.object({ action: z.literal("edit"), sessionId: Id, change: ChangeInput, baseVersion: BaseVersion }),
+  z.object({ action: z.literal("leave"), sessionId: Id }),
+  z.object({ action: z.literal("remove"), sessionId: Id }),
+  z.object({ action: z.literal("end"), sessionId: Id }),
+]);
+
+interface SessionNode {
+  meta: CopilotMeta;
+  joinToken?: string | null;
+  proposals?: unknown; // legacy approval-flow data: never applied, removed when the session ends
+  route?: CopilotRoute | null;
+  driverFix?: MemberLocation | null; // written by the driver's device (Rules); backend-only read
+}
+
+const newToken = () => randomBytes(24).toString("base64url"); // 192-bit single-use token (CP-07)
+const sameToken = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+function requireDriver(meta: CopilotMeta, uid: string) {
+  if (meta.driverUid !== uid) fail("NOT_DRIVER");
+  if (meta.status === "ended") fail("SESSION_ENDED");
+}
+
+/** Driver or current passenger of a live session; anyone else (former passenger, unrelated user) is refused. */
+function canEdit(meta: CopilotMeta, uid: string) {
+  return meta.status !== "ended" && (meta.driverUid === uid || (meta.status === "occupied" && meta.copilotUid === uid));
+}
+
+/**
+ * Publishes a computed route in ONE transaction on the session: authority and the base version are re-checked
+ * against the committed state, so a passenger removed during the provider call, an ended session or a newer
+ * route always wins over this (older) calculation.
+ */
+async function commitRoute(sessionId: string, uid: string, baseVersion: number, next: RouteGeometry & { destination: Place; stops: Place[]; travelMode: TravelMode }): Promise<number> {
+  let outcome = "missing" as "ok" | "missing" | "ended" | "denied" | "stale";
+  await db().ref(`copilotSessions/${sessionId}`).transaction((s: SessionNode | null) => {
+    if (s === null) { outcome = "missing"; return null; } // null also forces a retry with the real value
+    if (s.meta.status === "ended") { outcome = "ended"; return; }
+    if (!canEdit(s.meta, uid)) { outcome = "denied"; return; }
+    if ((s.route?.version ?? 0) !== baseVersion) { outcome = "stale"; return; }
+    outcome = "ok";
+    return { ...s, route: { ...next, version: baseVersion + 1, updatedAt: now() } satisfies CopilotRoute };
+  });
+  if (outcome === "missing") fail("SESSION_NOT_FOUND");
+  if (outcome === "ended") fail("SESSION_ENDED");
+  if (outcome === "denied") fail("NOT_COPILOT");
+  if (outcome === "stale") fail("ROUTE_CHANGED");
+  return baseVersion + 1;
+}
+
+/** Frees the passenger slot and issues a fresh token; old QR codes stop working (CP-06, CP-07). */
+async function freeSlot(sessionId: string, mustBeUid: string | null) {
+  await db().ref(`copilotSessions/${sessionId}`).transaction((s: SessionNode | null) => {
+    if (s === null) return null;
+    if (s.meta.status === "ended" || !s.meta.copilotUid) return;
+    if (mustBeUid && s.meta.copilotUid !== mustBeUid) return;
+    return {
+      ...s,
+      joinToken: newToken(),
+      meta: { ...s.meta, copilotUid: null, copilotName: null, status: "openSlot", tokenVersion: s.meta.tokenVersion + 1, updatedAt: now() },
+    };
+  });
+}
+
+export const copilot = onCall({ ...callableOpts, secrets: [ROUTES_KEY] }, async (req) => {
+  try {
+    const { uid, profile } = await requireUser(req);
+    const input = parse(Input, req.data);
+    await rateLimit("copilot", uid);
+    const t = now();
+
+    if (input.action === "create") {
+      // One live session per driver. The new session is written first and the driver pointer is then claimed
+      // atomically, so concurrent/duplicate creates converge on one session; the loser removes its own.
+      // existing=true tells the caller a live session was already there (never overwritten here).
+      const sessionId = db().ref("copilotSessions").push().key!;
+      const meta: CopilotMeta = { driverUid: uid, driverName: profile.displayName, copilotUid: null, copilotName: null, status: "openSlot", tokenVersion: 1, createdAt: t, updatedAt: t };
+      await db().ref(`copilotSessions/${sessionId}`).set({ meta, joinToken: newToken() });
+      const ptr = db().ref(`copilotByDriver/${uid}`);
+      let expect: string | null = null;
+      for (let i = 0; i < 3; i++) {
+        const prev = expect;
+        const claim = await ptr.transaction((cur: string | null) => (cur === null || cur === prev ? sessionId : undefined));
+        if (claim.committed) { logSafe("copilot_created", { sessionId }); return { sessionId, existing: false }; }
+        const other = claim.snapshot.val() as string;
+        const m = (await db().ref(`copilotSessions/${other}/meta`).get()).val() as CopilotMeta | null;
+        if (m && m.status !== "ended") { await db().ref(`copilotSessions/${sessionId}`).remove(); return { sessionId: other, existing: true }; }
+        expect = other; // stale pointer (ended/deleted session): take it over only if still unchanged
+      }
+      await db().ref(`copilotSessions/${sessionId}`).remove();
+      fail("INTERNAL");
+    }
+
+    const sessionId = input.sessionId;
+
+    switch (input.action) {
+      case "getToken": {
+        // The token is never client-readable in RTDB; only the driver fetches it to render the QR.
+        const meta = await getCopilotMeta(sessionId);
+        requireDriver(meta, uid);
+        if (meta.status !== "openSlot") return { joinToken: null, tokenVersion: meta.tokenVersion };
+        const token = (await db().ref(`copilotSessions/${sessionId}/joinToken`).get()).val() as string | null;
+        return { joinToken: token, tokenVersion: meta.tokenVersion };
+      }
+
+      case "join": {
+        // Scanner is not authorization: the backend claims the slot atomically with the single-use token.
+        // Convoy membership is never consulted (CP-06).
+        let outcome = "invalid" as "ok" | "already" | "occupied" | "ended" | "invalid" | "missing";
+        await db().ref(`copilotSessions/${sessionId}`).transaction((s: SessionNode | null) => {
+          if (s === null) { outcome = "missing"; return null; }
+          if (s.meta.status === "ended") { outcome = "ended"; return; }
+          if (s.meta.copilotUid === uid) { outcome = "already"; return; }
+          if (s.meta.driverUid === uid) { outcome = "invalid"; return; }
+          if (s.meta.copilotUid) { outcome = "occupied"; return; }
+          if (!s.joinToken || !sameToken(s.joinToken, input.joinToken)) { outcome = "invalid"; return; }
+          outcome = "ok";
+          return { ...s, joinToken: null, meta: { ...s.meta, copilotUid: uid, copilotName: profile.displayName, status: "occupied", updatedAt: now() } };
+        });
+        if (outcome === "missing") fail("TOKEN_INVALID");
+        if (outcome === "ended") fail("SESSION_ENDED");
+        if (outcome === "occupied") fail("SLOT_OCCUPIED");
+        if (outcome === "invalid") fail("TOKEN_INVALID");
+        return { sessionId };
+      }
+
+      case "setRoute": {
+        const meta = await getCopilotMeta(sessionId);
+        requireDriver(meta, uid);
+        const [destination, ...stops] = await Promise.all([input.destinationPlaceId, ...input.stopPlaceIds].map(resolvePlace));
+        const geometry = await computeRoute(input.origin, { placeId: destination.placeId }, stops.map((s) => ({ placeId: s.placeId })), input.travelMode);
+        // baseVersion: a reroute/plan based on an older route never overwrites a passenger change made meanwhile.
+        return { version: await commitRoute(sessionId, uid, input.baseVersion, { ...geometry, destination, stops, travelMode: input.travelMode }) };
+      }
+
+      case "edit": {
+        const meta = await getCopilotMeta(sessionId);
+        if (meta.status === "ended") fail("SESSION_ENDED");
+        if (!canEdit(meta, uid)) fail("NOT_COPILOT");
+        const [current, fixSnap] = await Promise.all([
+          readStoredRoute<CopilotRoute>(`copilotSessions/${sessionId}/route`),
+          db().ref(`copilotSessions/${sessionId}/driverFix`).get(),
+        ]);
+        if ((current?.version ?? 0) !== input.baseVersion) fail("ROUTE_CHANGED"); // stop indexes refer to that version
+        // Plan from the DRIVER's position (never the passenger's or the journey's old origin); same freshness rule as convoy route origins.
+        const fix = fixSnap.val() as MemberLocation | null;
+        if (!fix || hostFixAgeMs(fix, now()) > ROUTE_ORIGIN_MAX_AGE_MS) fail("DRIVER_LOCATION_UNAVAILABLE");
+        let change: RouteChange;
+        if (input.change.type === "removeStop") {
+          change = { type: "removeStop", stopIndex: input.change.stopIndex };
+        } else {
+          if (input.change.type === "addStop" && !current) fail("ROUTE_NOT_SET");
+          const place = await resolvePlace(input.change.placeId);
+          change = input.change.type === "addStop" ? { type: "addStop", place, stopIndex: input.change.stopIndex } : { type: "setDestination", place };
+        }
+        let destination: Place, stops: Place[];
+        if (current) {
+          const next = applyRouteChange(current, change);
+          if (!next.ok) fail(next.reason);
+          ({ destination, stops } = next.value);
+        } else if (change.type === "setDestination" && change.place) {
+          destination = change.place; stops = [];
+        } else fail("ROUTE_NOT_SET");
+        const travelMode = current?.travelMode ?? "DRIVE";
+        const origin: LatLng = { lat: fix.lat, lng: fix.lng };
+        const geometry = await computeRoute(origin, { placeId: destination.placeId }, stops.map((x) => ({ placeId: x.placeId })), travelMode);
+        const version = await commitRoute(sessionId, uid, input.baseVersion, { ...geometry, destination, stops, travelMode });
+        logSafe("copilot_route_edit", { sessionId, by: meta.driverUid === uid ? "driver" : "copilot", change: change.type, version });
+        return { version };
+      }
+
+      case "leave": {
+        await freeSlot(sessionId, uid); // idempotent; a network drop never calls this (CP-08)
+        return { ok: true };
+      }
+
+      case "remove": {
+        const meta = await getCopilotMeta(sessionId);
+        requireDriver(meta, uid);
+        await freeSlot(sessionId, null);
+        return { ok: true };
+      }
+
+      case "end": {
+        const meta = await getCopilotMeta(sessionId);
+        if (meta.driverUid !== uid) fail("NOT_DRIVER");
+        await db().ref(`copilotSessions/${sessionId}`).transaction((s: SessionNode | null) => {
+          if (s === null) return null;
+          if (s.meta.status === "ended") return;
+          return { meta: { ...s.meta, status: "ended", copilotUid: null, copilotName: null, updatedAt: now() }, joinToken: null, proposals: null, route: s.route ?? null };
+        });
+        await db().ref(`copilotByDriver/${uid}`).remove();
+        logSafe("copilot_ended", { sessionId });
+        return { ok: true };
+      }
+    }
+  } catch (e) { wrapUnexpected(e); }
+});
