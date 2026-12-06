@@ -3,15 +3,19 @@
 // bottom sheet that takes real layout space (the map shrinks once when it opens; it is never covered by an overlay).
 // Presentation only: no commands, subscriptions or GPS here.
 import { useEffect, useId, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { BrandMark } from "./AppShell";
+import { BrandMark, FloatingNav } from "./AppShell";
 
-/** Full-viewport frame with no app tab bar. Safe areas come from body padding (globals.css). */
+/**
+ * Full-viewport frame. I2-04: the compact app navigation is docked UNDER the map (real layout space, never over the
+ * map's controls, attribution or the sheet). Safe areas come from body padding (globals.css).
+ */
 export function MapShell({ header, children, sheet }: { header: ReactNode; children: ReactNode; sheet?: ReactNode }) {
   return (
     <div className="flex h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex-col overflow-hidden bg-canvas">
       {header}
       <main id="main" className="relative min-h-0 flex-1">{children}</main>
       {sheet}
+      <FloatingNav docked />
     </div>
   );
 }
@@ -21,7 +25,7 @@ export function ImmersiveHeader({ mode, title, subtitle, badge, actions }: {
   mode: string; title: ReactNode; subtitle?: ReactNode; badge?: ReactNode; actions?: ReactNode;
 }) {
   return (
-    <header className="z-20 flex shrink-0 items-center gap-3 border-b border-outline bg-surface px-3 py-2">
+    <header className="z-20 flex shrink-0 items-center gap-2 border-b border-outline bg-surface px-2.5 py-1.5 sm:gap-3 sm:px-3 sm:py-2">
       <div className="flex w-12 shrink-0 flex-col items-center">
         <BrandMark size={28} />
         <span className="text-[0.7rem] font-bold uppercase tracking-wide text-primary">{mode}</span>
@@ -56,6 +60,17 @@ export function MapOverlay({ top, topLeft, topRight, bottomLeft, bottomRight, bo
         {bottom ? <div className="pointer-events-auto mx-auto w-full max-w-md">{bottom}</div> : null}
       </div>
     </div>
+  );
+}
+
+/** I2-08: one Back control with a real 48 px target (arrow + label), visible focus and pressed state. */
+export function BackButton({ onClick, label = "Back", className = "" }: { onClick: () => void; label?: string; className?: string }) {
+  return (
+    <button type="button" onClick={onClick}
+      className={`press inline-flex min-h-12 min-w-12 shrink-0 items-center gap-1 rounded-button px-3 text-driver font-semibold text-primary active:bg-pale-teal ${className}`}>
+      <svg aria-hidden viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
+      {label}
+    </button>
   );
 }
 
@@ -136,12 +151,12 @@ export function Sheet({ title, onClose, onBack, step, back, tone, children, foot
 
   return (
     <section ref={ref} role="region" aria-labelledby={id} onKeyDown={key}
-      className={`relative z-30 flex max-h-[50dvh] shrink-0 animate-sheet-in flex-col rounded-t-sheet border-t bg-surface shadow-[var(--shadow-sheet)] will-change-transform [@media(max-height:520px)]:max-h-[64dvh] ${tone === "danger" ? "border-danger" : "border-outline"}`}>
+      className={`relative z-30 flex max-h-[min(50dvh,34rem)] shrink-0 animate-sheet-in flex-col rounded-t-sheet border-t bg-surface shadow-[var(--shadow-sheet)] will-change-transform [@media(max-height:520px)]:max-h-[64dvh] ${tone === "danger" ? "border-danger" : "border-outline"}`}>
       <div onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
         className="flex shrink-0 cursor-grab touch-none flex-col items-stretch px-3 pt-2 active:cursor-grabbing">
         <span aria-hidden className="mx-auto mb-1 h-1.5 w-10 rounded-full bg-outline" />
         <div className="flex min-h-12 items-center gap-2">
-          {onBack ? <button type="button" onClick={onBack} className="press -ml-1 min-h-11 rounded-button px-2 font-semibold text-primary">‹ Back</button> : null}
+          {onBack ? <BackButton onClick={onBack} className="-ml-2" /> : null}
           <h2 id={id} ref={titleRef} tabIndex={-1} className={`min-w-0 flex-1 truncate text-heading font-bold outline-none ${tone === "danger" ? "text-danger" : ""}`}>{title}</h2>
           <button type="button" onClick={onClose} aria-label={`Close ${title}`} className="press inline-flex size-11 items-center justify-center rounded-full bg-canvas text-lg font-bold text-secondary">✕</button>
         </div>

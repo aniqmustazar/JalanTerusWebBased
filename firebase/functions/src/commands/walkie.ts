@@ -1,4 +1,6 @@
-// Walkie Talkie: hold to record Â· release to send. Release-to-send clips only â€” no live call, no archive.
+// Room audio. I2-07: live tap-to-talk uses browser WebRTC; this backend only issues ICE (STUN/TURN) settings and host
+// moderation. Audio never passes through Firebase. The older clip adapter below (walkieMedia + sweep) stays for
+// backward compatibility with clients that still send clips; new UI no longer records clips.
 import { randomBytes } from "node:crypto";
 import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
 import { getStorage } from "firebase-admin/storage";
@@ -7,7 +9,7 @@ import { z } from "zod";
 import { WALKIE_CLIP_TTL_MS, WALKIE_MAX_BYTES, WALKIE_MIN_BYTES } from "../../../../shared/constants";
 import { canSendWalkie } from "../../../../shared/rules";
 import type { Participant, Profile, RoomMeta, VoiceState, WalkieClipMeta } from "../../../../shared/types";
-import { ALLOWED_ORIGINS, callableOpts, db, now } from "../core/admin";
+import { ALLOWED_ORIGINS, callableOpts, db, EMULATOR, now, VOICE_TURN } from "../core/admin";
 import { fail, logSafe, wrapUnexpected } from "../core/errors";
 import { requireActiveMember, requireHost, requireUser } from "../core/guards";
 import { rateLimit } from "../core/rateLimit";
@@ -18,13 +20,55 @@ import { Id, parse } from "../core/schemas";
 const Input = z.discriminatedUnion("action", [
   z.object({ action: z.literal("admit"), roomId: Id }),
   z.object({ action: z.literal("setVoice"), roomId: Id, enabled: z.boolean().optional(), muteAll: z.boolean().optional() }),
+  z.object({ action: z.literal("ice"), roomId: Id }),
 ]);
 
+const STUN: RTCIceServerLike[] = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
+interface RTCIceServerLike { urls: string[]; username?: string; credential?: string }
+
+/**
+ * Short-lived TURN credentials from Cloudflare Realtime TURN (secret VOICE_TURN = "<TURN key ID>:<TURN key secret>", or "none").
+ * The TURN key secret is the per-TURN-key bearer token Cloudflare shows once at key creation — not an account API token.
+ * The TURN key secret never leaves the backend and is never logged; browsers get only credentials that expire after `ttl` seconds.
+ */
+async function iceServers(uid: string): Promise<{ iceServers: RTCIceServerLike[]; relay: boolean }> {
+  if (EMULATOR) return { iceServers: STUN, relay: false }; // local emulator: no provider request
+  const raw = VOICE_TURN.value().trim();
+  const cut = raw.indexOf(":"); // split at the FIRST colon only: the secret part is passed through unchanged
+  const keyId = cut > 0 ? raw.slice(0, cut).trim() : "";
+  const token = cut > 0 ? raw.slice(cut + 1).trim() : "";
+  if (!keyId || !token || raw === "none") return { iceServers: STUN, relay: false };
+  try {
+    const res = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/generate-ice-servers`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ttl: 6 * 3600, customIdentifier: uid.slice(0, 32) }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new Error(`turn ${res.status}`);
+    const body = (await res.json()) as { iceServers?: RTCIceServerLike | RTCIceServerLike[] };
+    const list = (Array.isArray(body.iceServers) ? body.iceServers : body.iceServers ? [body.iceServers] : [])
+      // Browsers block port 53; Cloudflare documents filtering those URLs out.
+      .map((x) => ({ ...x, urls: (Array.isArray(x.urls) ? x.urls : [x.urls]).filter((u) => !/:53(\?|$)/.test(u)) }))
+      .filter((x) => x.urls.length);
+    const relay = list.some((x) => x.urls.some((u) => u.startsWith("turn")));
+    return { iceServers: relay ? list : STUN, relay };
+  } catch (err) {
+    logSafe("turn_credentials_failed", { message: err instanceof Error ? err.message : "unknown" });
+    return { iceServers: STUN, relay: false }; // honest: the UI says mobile-data voice may fail without relay
+  }
+}
+
 /** Admission check before capture (UX only â€” upload and delivery re-check authority). Host moderation. */
-export const walkie = onCall(callableOpts, async (req) => {
+export const walkie = onCall({ ...callableOpts, secrets: [VOICE_TURN] }, async (req) => {
   try {
     const { uid } = await requireUser(req);
     const input = parse(Input, req.data);
+    if (input.action === "ice") {
+      await requireActiveMember(input.roomId, uid);
+      await rateLimit("voiceIce", uid);
+      return iceServers(uid);
+    }
     if (input.action === "admit") {
       const { isHost } = await requireActiveMember(input.roomId, uid);
       const voice = (await db().ref(`rooms/${input.roomId}/voice`).get()).val() as VoiceState | null;

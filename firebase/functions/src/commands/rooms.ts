@@ -300,6 +300,9 @@ export const rooms = onCall(callableOpts, async (req) => {
           [`rooms/${input.roomId}/participants/${uid}/updatedAt`]: t,
           [`rooms/${input.roomId}/locations/${uid}`]: null,
           [`rooms/${input.roomId}/presence/${uid}`]: null,
+          // I2-07: leaving drops out of live room audio; peers close their connections when this entry disappears.
+          [`rooms/${input.roomId}/rtc/peers/${uid}`]: null,
+          [`rooms/${input.roomId}/rtc/inbox/${uid}`]: null,
         });
         return { ok: true };
       }

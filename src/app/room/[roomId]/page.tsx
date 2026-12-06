@@ -8,13 +8,13 @@ import { formatAge } from "@shared/guidance";
 import { withIds, type Stop } from "@shared/journey";
 import { hostFixAgeMs } from "@shared/rules";
 import type { SharedRoute } from "@shared/types";
-import { ImmersiveHeader, MapOverlay, MapShell, Sheet } from "@/components/MapShell";
+import { BackButton, ImmersiveHeader, MapOverlay, MapShell, Sheet } from "@/components/MapShell";
 import { IconButton } from "@/components/icons/AppIcon";
 import { Button, ErrorNotice, Notice, Pill, Spinner, useCommand } from "@/components/ui";
-import { BrandMark } from "@/components/AppShell";
+import { BrandMark, FloatingNav } from "@/components/AppShell";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { RequireAuth } from "@/features/auth/RequireAuth";
-import { usePresence, useRoomLocationSharing, type Position } from "@/features/locations/useLocation";
+import { usePresence, type Position } from "@/features/locations/useLocation";
 import { GuidanceBanner, GuidanceCard, useNavSession } from "@/features/navigation/GuidancePanel";
 import { MapsProvider, MapView, type MapMarker } from "@/features/navigation/MapView";
 import { computeRecovery, ConvoyRoutePanel, InitialRouteForm, personalReroute, type PersonalNav } from "@/features/navigation/RoutePanel";
@@ -22,20 +22,22 @@ import { useStopArrival } from "@/features/navigation/useNavigation";
 import { expiryText } from "@/features/rooms/RejoinRooms";
 import { HostPanel } from "@/features/rooms/HostPanel";
 import { MembersPanel } from "@/features/rooms/MembersPanel";
+import { useActiveRoom } from "@/features/rooms/ActiveRoom";
 import { useOwnParticipation, useRoomData } from "@/features/rooms/useRoom";
 import { SosDialogs, SosSheet, useSosAlerts, type SosStep } from "@/features/sos/SosPanel";
 import { useSosSender } from "@/features/sos/useSosSender";
 import { roundInPlay, useLatestRound, VoteSheet, type VoteStep } from "@/features/voting/VotingPanel";
-import { WalkiePanel } from "@/features/walkie-talkie/WalkiePanel";
+import { useLiveAudio } from "@/features/walkie-talkie/useLiveAudio";
+import { MyWalkieSettings, WalkieButton } from "@/features/walkie-talkie/WalkiePanel";
 import { useNow, useServerTimeOffset } from "@/hooks/useRtdb";
 import { appOrigin } from "@/lib/config/env";
 import { roomsCmd } from "@/lib/repositories/commands";
 
 type RoomSheet =
   | { k: "invite" } | { k: "code" } | { k: "firstDest" } | { k: "route"; back?: boolean } | { k: "members" } | { k: "music" } | { k: "leave" }
-  | { k: "sos"; step: SosStep; back?: boolean } | { k: "vote"; step: VoteStep; back?: boolean } | { k: "walkie" };
+  | { k: "sos"; step: SosStep; back?: boolean } | { k: "vote"; step: VoteStep; back?: boolean };
 
-/** Keeps the screen awake while location sharing is on (best effort; unsupported browsers just ignore it). */
+/** Keeps the screen awake while in the room (best effort; unsupported browsers just ignore it). */
 function useWakeLock(on: boolean) {
   useEffect(() => {
     if (!on || typeof navigator === "undefined" || !("wakeLock" in navigator)) return;
@@ -64,10 +66,10 @@ function useDoneStops(roomId: string, uid: string) {
 type Rails = Pick<Parameters<typeof MapOverlay>[0], "topLeft" | "topRight" | "bottomLeft" | "bottomRight">;
 
 /** Navigation on the convoy route or a personal route (recovery, SOS): banner on top, compact card that expands to route choice. */
-function RoomNav({ shared, personal, position, paused, markers, rails, setPersonal, stopGuidance, onExpand, nextStop, onStopReached }: {
+function RoomNav({ shared, personal, position, paused, markers, rails, setPersonal, stopGuidance, onExpand, nextStop, onStopReached, onPersonalArrived }: {
   shared: SharedRoute | null; personal: PersonalNav | null; position: Position | null; paused: boolean; markers: MapMarker[]; rails: Rails;
   setPersonal: (p: PersonalNav | null) => void; stopGuidance: () => void; onExpand: () => void;
-  nextStop: Stop | null; onStopReached: (sid: string) => void;
+  nextStop: Stop | null; onStopReached: (sid: string) => void; onPersonalArrived: (p: PersonalNav) => void;
 }) {
   const route = personal ? personal.geometry : shared!;
   const nav = useNavSession<PersonalNav>({
@@ -77,8 +79,12 @@ function RoomNav({ shared, personal, position, paused, markers, rails, setPerson
     fetch: personal ? personalReroute(personal, shared) : shared ? (o, aheadOf) => computeRecovery(shared, "ownRoute", o, aheadOf) : undefined,
     apply: setPersonal,
   });
-  // The convoy polyline spans every stop, so only the straight-line distance counts here (legRemainingM = null).
-  useStopArrival(personal ? null : nextStop, nav.progress.view, position, null, onStopReached);
+  // The convoy polyline spans every stop, so a stop counts by straight-line distance only (legRemainingM = null); the
+  // convoy destination and a personal route's end also count along the route (I2-11). Reaching them is personal.
+  const target: Stop | null = personal ? { ...personal.dest, placeId: "personal", name: "personal", sid: "personal" }
+    : nextStop ?? (shared ? { ...shared.destination, sid: destKey(shared) } : null);
+  useStopArrival(target, nav.progress.view, position, personal || !nextStop ? nav.progress.view?.remainingM ?? null : null,
+    (sid) => (personal && sid === "personal" ? onPersonalArrived(personal) : onStopReached(sid)));
   const destinationName = personal?.purpose === "toSos" ? "SOS location" : personal?.purpose === "returnToConvoy" ? "the convoy route" : (nextStop ?? shared!.destination).name;
   return (
     <MapView markers={[...markers, ...(position ? [{ id: "me", position, label: "You", kind: "me" as const, heading: nav.heading }] : [])]}
@@ -91,31 +97,68 @@ function RoomNav({ shared, personal, position, paused, markers, rails, setPerson
   );
 }
 
-function InviteSheet({ roomId, onClose }: { roomId: string; onClose: () => void }) {
-  const cmd = useCommand();
-  const [state, setState] = useState<{ url: string; copied: boolean } | null>(null);
-  const started = useRef(false);
+const destKey = (r: SharedRoute) => `dest:${r.routeId}`;
+
+/**
+ * I2-09: the invite link is prepared BEFORE the tap (fetched once per room/entry mode), so the copy button writes the
+ * clipboard inside the tap itself — browsers (Safari especially) refuse clipboard writes after an async gap. Without a
+ * prepared link, ClipboardItem with a promise keeps the gesture where supported. "Copied" appears only after success.
+ */
+function useInviteLink(roomId: string, enabled: boolean, entryMode: string | undefined) {
+  const [link, setLink] = useState<{ url: string | null; error: boolean } | null>(null);
+  const load = useMemo(() => async (): Promise<string | null> => {
+    const r = await roomsCmd.getInvite(roomId);
+    return r.inviteToken ? `${appOrigin()}/join/${r.code}#invite=${r.inviteToken}` : null;
+  }, [roomId]);
   useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    void cmd.run(async () => {
-      const r = await roomsCmd.getInvite(roomId);
-      if (!r.inviteToken) { cmd.setError({ code: "LINKS_DISABLED", message: "Link access is disabled for this room.", action: "Share the room code instead.", saved: "nothing" }); return; }
-      const url = `${appOrigin()}/join/${r.code}#invite=${r.inviteToken}`;
-      let copied = false;
-      try { await navigator.clipboard.writeText(url); copied = true; } catch { /* show the link to copy by hand */ }
-      setState({ url, copied });
-    });
-  }, [cmd, roomId]);
+    if (!enabled) return;
+    let live = true;
+    setLink(null);
+    load().then((url) => { if (live) setLink({ url, error: false }); }, () => { if (live) setLink({ url: null, error: true }); });
+    return () => { live = false; };
+  }, [enabled, entryMode, load]);
+  /** Call directly from the click handler. Resolves to the link and whether the clipboard accepted it. */
+  const copy = async (): Promise<{ url: string | null; copied: boolean }> => {
+    if (link && !link.error) {
+      if (!link.url) return { url: null, copied: false };
+      try { await navigator.clipboard.writeText(link.url); return { url: link.url, copied: true }; } catch { return { url: link.url, copied: false }; }
+    }
+    const pending = load();
+    if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": pending.then((u) => { if (!u) throw new Error("no link"); return new Blob([u], { type: "text/plain" }); }) })]);
+        return { url: await pending, copied: true };
+      } catch { /* fall through to the visible link */ }
+    }
+    const url = await pending.catch(() => null);
+    return { url, copied: false };
+  };
+  return { copy };
+}
+
+type InviteResult = { k: "busy" } | { k: "done"; url: string | null; copied: boolean } | { k: "error" };
+
+function InviteSheet({ result, onClose }: { result: InviteResult; onClose: () => void }) {
+  const [manual, setManual] = useState<boolean | null>(null);
+  const copied = (result.k === "done" && result.copied) || manual === true;
   // A confirmed copy closes itself after ~5 s; a manual-copy link stays until dismissed.
-  useEffect(() => { if (!state?.copied) return; const t = window.setTimeout(onClose, 5000); return () => window.clearTimeout(t); }, [state, onClose]);
+  useEffect(() => { if (!copied) return; const t = window.setTimeout(onClose, 5000); return () => window.clearTimeout(t); }, [copied, onClose]);
   return (
     <Sheet title="Invite link" onClose={onClose}>
       <div aria-live="polite" className="flex flex-col gap-2">
-        {cmd.busy ? <Spinner label="Copying invite link…" /> : null}
-        {state ? <Notice tone={state.copied ? "success" : "info"} title={state.copied ? "Invite link copied" : "Copy this link"}><span className="break-all">{state.url}</span></Notice> : null}
+        {result.k === "busy" ? <Spinner label="Copying invite link…" /> : null}
+        {result.k === "done" && result.url ? (
+          copied ? <Notice tone="success" title="Invite link copied">Paste it in any chat. Closing in a few seconds.</Notice> : (
+            <Notice tone="info" title="Your browser did not allow automatic copying">
+              <span className="block select-all break-all">{result.url}</span>
+              <Button variant="outline" className="mt-2" onClick={() => navigator.clipboard.writeText(result.url!).then(() => setManual(true), () => setManual(false))}>Copy link</Button>
+              {manual === false ? <span className="mt-1 block">Still blocked — press and hold the link above to copy it.</span> : null}
+            </Notice>
+          )
+        ) : null}
+        {result.k === "done" && !result.url ? <Notice tone="info" title="Link access is disabled for this room">Share the room code instead.</Notice> : null}
+        {result.k === "error" ? <Notice tone="error" title="No invite link — share the room code instead">The link could not be loaded. Check your connection.</Notice> : null}
         <p className="text-sm text-secondary">New people still need to be within 100 m of the host.</p>
-        {cmd.error ? <ErrorNotice error={cmd.error} title="No invite link — share the room code instead" /> : null}
       </div>
     </Sheet>
   );
@@ -133,25 +176,49 @@ function Room() {
   const v = room.values;
   const offset = useServerTimeOffset();
   const now = useNow(1000) + offset;
-  // U02: sharing starts on entry; an explicit Stop holds for the rest of this visit.
-  const [sharing, setSharing] = useState(true);
+  // I2-10: location sharing is required while you are an active member — there is no Stop control. The app-wide
+  // owner (ActiveRoom) keeps it requested across app tabs; Leave/end/expiry/sign-out stop it.
+  const active = useActiveRoom();
+  const enterRoom = active.enter;
+  const roomName = v.meta?.name;
+  useEffect(() => { if (activeMember && roomName) enterRoom({ roomId, name: roomName }); }, [activeMember, roomName, roomId, enterRoom]);
+  const own = active.room?.roomId === roomId;
+  const loc = own ? active.loc : { position: null, error: null, paused: false, lastSentAt: null };
   const [personal, setPersonalRaw] = useState<PersonalNav | null>(null);
   const [following, setFollowing] = useState(false);
   const [sheet, setSheet] = useState<RoomSheet | null>(null);
+  const [invite, setInvite] = useState<InviteResult>({ k: "busy" });
+  const [arrivalNote, setArrivalNote] = useState<string | null>(null);
   const [settings, setSettings] = useState(false);
-  const loc = useRoomLocationSharing(roomId, uid, sharing && activeMember);
   const connected = usePresence(roomId, uid, activeMember);
-  useWakeLock(sharing && activeMember);
+  useWakeLock(activeMember);
   const sender = useSosSender(roomId, uid, loc.position);
   const alerts = useSosAlerts(roomId, uid, v);
-  const latest = useLatestRound(roomId);
+  const latestRound = useLatestRound(roomId, activeMember);
+  const latest = latestRound.value;
   const doneStops = useDoneStops(roomId, uid);
   const cmd = useCommand();
   const isHost = !!v.meta && v.meta.hostUid === uid;
-  const setPersonal = (p: PersonalNav | null) => { setPersonalRaw(p); if (p) setFollowing(false); };
+  const inviteLink = useInviteLink(roomId, activeMember && isHost, v.meta?.entryMode);
+  // I2-07: one live-audio owner for the whole visit (also while host settings are open); muted mic on entry.
+  const audio = useLiveAudio({ roomId, uid, active: activeMember, voice: v.voice, isHost, participants: v.participants, hostUid: v.meta?.hostUid ?? null });
+  const setPersonal = (p: PersonalNav | null) => { setPersonalRaw(p); if (p) { setFollowing(false); setArrivalNote(null); } };
 
   const stops = v.route ? withIds(v.route.stops) : [];
   const nextStop = stops.find((s) => !doneStops.done.has(s.sid)) ?? null;
+  // I2-11: this member reached the convoy destination of THIS route version: their view drops its line and markers.
+  // The shared plan stays for everyone still travelling; a newly approved route (new routeId) shows again.
+  const arrivedHere = !!v.route && doneStops.done.has(destKey(v.route));
+  const onStopReached = (sid: string) => {
+    doneStops.add(sid);
+    if (v.route && sid === destKey(v.route)) { setFollowing(false); setArrivalNote(`You have arrived at ${v.route.destination.name}`); }
+  };
+  const onPersonalArrived = (p: PersonalNav) => {
+    if (p.purpose === "ownRoute" && v.route) { onStopReached(destKey(v.route)); setPersonalRaw(null); return; }
+    setPersonalRaw(null);
+    if (p.purpose === "returnToConvoy") { setFollowing(true); return; }
+    setArrivalNote("You reached the SOS location. The SOS stays open until its sender or the host ends it.");
+  };
 
   // ---- Automatic sheets (each fires once; the user can always close them) ----
   const autoFirst = useRef(false);
@@ -198,7 +265,7 @@ function Room() {
       const live = v.locations[inc.senderUid];
       if (live) out.push({ id: `sl-${id}`, position: live, label: `SOS ${inc.senderName} (live)`, kind: "sos" });
     }
-    if (v.route) {
+    if (v.route && !doneStops.done.has(destKey(v.route))) {
       withIds(v.route.stops).filter((s) => !doneStops.done.has(s.sid)).forEach((s) => out.push({ id: `stop-${s.sid}`, position: s, label: s.name, kind: "stop" }));
       out.push({ id: "dest", position: v.route.destination, label: v.route.destination.name, kind: "destination" });
     }
@@ -209,10 +276,13 @@ function Room() {
 
   // ----- Non-active states -----
   const plain = (title: string, body: React.ReactNode) => (
-    <main id="main" className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-4 p-6">
-      <div className="flex items-center gap-2"><BrandMark size={32} /><h1 className="text-title font-bold">{title}</h1></div>
-      {body}
-    </main>
+    <>
+      <main id="main" className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-4 p-6 pb-32">
+        <div className="flex items-center gap-2"><BrandMark size={32} /><h1 className="text-title font-bold">{title}</h1></div>
+        {body}
+      </main>
+      <FloatingNav />
+    </>
   );
   if (gone) return plain("Room closed", <Spinner label="Going home…" />);
   if (part.status === "loading") return plain("Room", <Spinner label="Loading room…" />);
@@ -237,7 +307,8 @@ function Room() {
   if (!v.meta) return plain("Room", <Spinner label="Loading room…" />);
   const meta = v.meta;
 
-  const leave = async () => { setSharing(false); await cmd.run(() => roomsCmd.leave(roomId)); };
+  // Leave stops sharing through the protected lifecycle: the backend marks you Left and deletes your location.
+  const leave = async () => { await cmd.run(() => roomsCmd.leave(roomId)); };
   const leaveButton = (
     <>
       <Button variant="dangerOutline" size="lg" className="w-full" busy={cmd.busy} onClick={() => void leave()}>Leave room</Button>
@@ -250,11 +321,12 @@ function Room() {
   if (settings && isHost) {
     return (
       <main id="main" className="mx-auto flex min-h-dvh max-w-2xl animate-push-in flex-col gap-4 p-4">
-        <div className="flex items-center gap-2">
-          <button type="button" onClick={() => setSettings(false)} className="press min-h-11 rounded-button px-2 font-semibold text-primary">‹ Back</button>
-          <h1 className="text-title font-bold">Room settings</h1>
+        <div className="flex items-center gap-1">
+          <BackButton onClick={() => setSettings(false)} className="-ml-2" />
+          <h1 className="min-w-0 truncate text-title font-bold">Room settings</h1>
         </div>
         <p className="text-sm text-secondary">{expiryText(meta)}</p>
+        <MyWalkieSettings audio={audio} />
         <HostPanel roomId={roomId} v={v} />
         {leaveButton}
       </main>
@@ -269,7 +341,7 @@ function Room() {
   let sheetNode: React.ReactNode = null;
   if (sheet) {
     switch (sheet.k) {
-      case "invite": sheetNode = <InviteSheet roomId={roomId} onClose={close} />; break;
+      case "invite": sheetNode = <InviteSheet key={invite.k} result={invite} onClose={close} />; break;
       case "code": sheetNode = (
         <Sheet title="Room code" onClose={close}>
           <p className="text-center text-display font-bold tracking-[0.3em]" aria-label={`Room code ${meta.code.split("").join(" ")}`}>{meta.code}</p>
@@ -297,7 +369,7 @@ function Room() {
           <p className="text-center text-sm text-secondary">Personal music only — the host never controls anyone&apos;s music.</p>
         </Sheet>
       ); break;
-      case "leave": sheetNode = <Sheet title="Room" onClose={close}><div className="flex flex-col gap-2"><p className="text-sm text-secondary">{expiryText(meta)}</p>{leaveButton}</div></Sheet>; break;
+      case "leave": sheetNode = <Sheet title="Room" onClose={close}><div className="flex flex-col gap-2"><p className="text-sm text-secondary">{expiryText(meta)}</p><MyWalkieSettings audio={audio} />{leaveButton}</div></Sheet>; break;
       case "sos": sheetNode = (
         <SosSheet step={sheet.step} back={sheet.back} setStep={(step, back) => setSheet({ k: "sos", step, back })} onClose={close}
           roomId={roomId} uid={uid} isHost={isHost} v={v} serverNow={now} myPosition={loc.position} sender={sender} alerts={alerts}
@@ -305,27 +377,25 @@ function Room() {
       ); break;
       case "vote": sheetNode = (
         <VoteSheet step={sheet.step} back={sheet.back} setStep={(step, back) => setSheet({ k: "vote", step, back })} onClose={close}
-          roomId={roomId} uid={uid} isHost={isHost} route={v.route} latest={latest} activeRoundId={meta.activeRoundId} serverNow={now} position={loc.position} />
+          roomId={roomId} uid={uid} isHost={isHost} route={v.route} latest={latestRound} activeRoundId={meta.activeRoundId} serverNow={now} position={loc.position} />
       ); break;
-      case "walkie": break; // always mounted below so incoming clips keep playing
     }
   }
-  // Walkie stays mounted for the whole visit (player + release-to-send recorder); only its visibility follows the sheet.
-  const walkieSheet = (
-    <div hidden={sheet?.k !== "walkie"}>
-      <Sheet title="Walkie Talkie" onClose={close}>
-        <p className="mb-2 text-sm font-semibold text-secondary">Use on phone for better experience</p>
-        <WalkiePanel roomId={roomId} uid={uid} isHost={isHost} voice={v.voice} />
-      </Sheet>
-    </div>
-  );
+
+  /** Copy runs inside the tap (I2-09); the sheet then shows the truthful result. */
+  const copyInvite = async () => {
+    if (sheet?.k === "invite") { close(); return; }
+    setInvite({ k: "busy" });
+    setSheet({ k: "invite" });
+    try { const r = await inviteLink.copy(); setInvite({ k: "done", ...r }); } catch { setInvite({ k: "error" }); }
+  };
 
   const voteOpen = !!latest && latest.round.status === "open";
   const header = (
     <ImmersiveHeader mode="Convoy" title={meta.name}
       subtitle={isHost ? <span className="font-semibold text-primary">✓ Host</span> : <>Code {meta.code} · host {meta.hostDisplayName}</>}
       actions={isHost ? <>
-        <IconButton icon="copyInvite" label="Copy invite link" onClick={() => toggle({ k: "invite" })} aria-expanded={sheet?.k === "invite"} />
+        <IconButton icon="copyInvite" label="Copy invite link" onClick={() => void copyInvite()} aria-expanded={sheet?.k === "invite"} />
         <IconButton icon="showRoomCode" label="Show room code" onClick={() => toggle({ k: "code" })} aria-expanded={sheet?.k === "code"} />
       </> : undefined} />
   );
@@ -333,16 +403,14 @@ function Room() {
     <div className="flex flex-col gap-1.5">
       {!connected ? <Notice tone="wait" title="You are offline">Showing the last data received. Nothing you tap is confirmed until the connection returns.</Notice> : null}
       {!hostOnline ? <Notice tone="wait" title="Host offline">Timed votes still close. Host-only actions wait.</Notice> : null}
-      {sharing && loc.position && loc.position.accuracy > MAX_ACCURACY_M
+      {loc.position && loc.position.accuracy > MAX_ACCURACY_M
         ? <Notice tone="wait" title={`Location about ±${Math.round(loc.position.accuracy)} m — room checks need ±${MAX_ACCURACY_M} m`}>Turn on precise location, move outdoors, or use a phone.</Notice> : null}
-      {loc.error ? <ErrorNotice error={loc.error} /> : null}
+      {loc.error ? <ErrorNotice error={loc.error} title="Your location is not being shared — being in a room shares it. Allow location for this site, or Leave from Room options." /> : null}
+      {arrivalNote ? <Notice tone="success" title={arrivalNote}>{arrivedHere ? "Propose a new destination or stop with the vote button." : null}</Notice> : null}
     </div>
   );
   const rails: Rails = {
     topLeft: <>
-      <IconButton icon={sharing ? "stopLocation" : "shareLocation"} tone={sharing ? "danger" : "light"} aria-pressed={sharing}
-        label={sharing ? (loc.paused ? "Location paused (page hidden) — stop sharing" : "Sharing location — stop sharing") : "Start sharing my location"}
-        onClick={() => setSharing((s) => !s)} />
       <IconButton icon="settings" label={isHost ? "Room settings" : "Room options"} onClick={() => (isHost ? setSettings(true) : toggle({ k: "leave" }))} />
       <IconButton icon="members" label="Members" onClick={() => toggle({ k: "members" })} aria-expanded={sheet?.k === "members"} />
     </>,
@@ -354,22 +422,23 @@ function Room() {
     bottomLeft: <>
       <IconButton icon="vote" label={voteOpen ? "Vote in progress" : "Propose a change"} badge={voteOpen ? "!" : null}
         onClick={() => toggle({ k: "vote", step: latest && roundInPlay(latest.round) ? "active" : "propose" })} aria-expanded={sheet?.k === "vote"} />
-      <IconButton icon="walkie" size="lg" label="Walkie Talkie" onClick={() => toggle({ k: "walkie" })} aria-expanded={sheet?.k === "walkie"} />
+      <WalkieButton audio={audio} />
     </>,
-    bottomRight: v.route && !navigating ? <IconButton icon="routeChoice" label="Route choices" onClick={() => toggle({ k: "route" })} aria-expanded={sheet?.k === "route"} /> : undefined,
+    bottomRight: v.route && !navigating && !arrivedHere ? <IconButton icon="routeChoice" label="Route choices" onClick={() => toggle({ k: "route" })} aria-expanded={sheet?.k === "route"} /> : undefined,
   };
 
   return (
-    <MapShell header={header} sheet={<>{sheetNode}{walkieSheet}</>}>
+    <MapShell header={header} sheet={sheetNode}>
       {navigating ? (
         <RoomNav key={personal ? `p-${personal.purpose}` : "convoy"} shared={v.route} personal={personal} position={loc.position} paused={loc.paused}
           markers={markers} rails={rails} setPersonal={setPersonal} stopGuidance={() => setFollowing(false)} onExpand={() => setSheet({ k: "route" })}
-          nextStop={nextStop} onStopReached={doneStops.add} />
+          nextStop={nextStop} onStopReached={onStopReached} onPersonalArrived={onPersonalArrived} />
       ) : (
         <MapView markers={[...markers, ...(loc.position ? [{ id: "me", position: loc.position, label: "You", kind: "me" as const }] : [])]}
-          polyline={v.route?.polyline} center={loc.position} immersive>
+          polyline={arrivedHere ? null : v.route?.polyline} center={loc.position} immersive>
           <MapOverlay top={notices} {...rails}
-            bottom={!v.route ? (isHost ? <Button size="lg" className="w-full" onClick={() => setSheet({ k: "firstDest" })}>Set the first destination</Button>
+            bottom={arrivedHere ? <Button size="lg" className="w-full" onClick={() => setSheet({ k: "vote", step: latest && roundInPlay(latest.round) ? "active" : "propose" })}>Choose destination / Add stop (vote)</Button>
+              : !v.route ? (isHost ? <Button size="lg" className="w-full" onClick={() => setSheet({ k: "firstDest" })}>Set the first destination</Button>
               : <Notice tone="info" title="Waiting for the host to set the destination" />) : undefined} />
         </MapView>
       )}

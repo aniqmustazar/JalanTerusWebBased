@@ -1,5 +1,7 @@
 # Manual UI test guide — **NOT EXECUTED**
 
+> **6 Dec 2026 (UI Improve 2):** rows about hold-to-record clips, the location Stop button and "no tab bar" on map screens describe the previous design. For this round use §17 (post-release phone drill).
+
 Run after setup and after the bounded check phase. Use your **real Firebase development project**, separate real accounts, separate browser profiles/devices. Never fake a near-host GPS pass, bypass Rules, or send emergency-like messages to people who have not agreed to a drill.
 
 Legend: 💻 one laptop (two browser profiles) · 📱 needs real phones/physical proximity · 🔔 needs push support · 🎵 needs Spotify entitlements.
@@ -181,3 +183,16 @@ Restart `npm run dev` first (website-only change). Visual Maps behaviour was not
 | Solo → Co-Pilot button | Same legs continue in Co-Pilot; QR sheet auto-closes when the passenger joins |
 | Passenger picks a leg / adds a stop | Driver's route updates; passenger GPS never completes a stop |
 | Small landscape phone | Rails become rows; nothing overlaps the sheet or Google attribution |
+
+## 17. UI Improve 2 — post-release phone drill 📱 (NOT RUN)
+
+| Step | Expected |
+| --- | --- |
+| Open the live HTTPS site on Android and iPhone | No LOCAL EMULATOR badge; floating Home/Convoy/Solo/Co-Pilot/More bar; active tab labelled; nothing covered by it |
+| Two accounts in a room | Location requested on entry, no location toggle; Home tab shows "In … · sharing location · Return"; Leave stops it |
+| Host: Copy invite icon | "Invite link copied" (closes after ~5 s) or an honest "did not allow automatic copying" with the link + Copy |
+| Host: Room settings → Back | Large Back returns to the same room |
+| 15 s vote, 2 members | Same deadline on both; second vote closes it immediately ("everyone eligible voted"); route applied once. Repeat with only the proposer eligible (closes at once) and a 1–1 tie (goes to host) |
+| Solo → Co-Pilot | Passenger sees the driver's arrow/distance/ETA; each phone's speaker button mutes only that phone; after a leg change old instructions stop |
+| Arrive at a stop / destination | Stop disappears; at the destination the line clears and Choose destination appears (Co-Pilot: both phones) |
+| Room audio | Hear the other phone after entry (or one Enable room audio tap); mic starts muted; tap → glow, speech → pulse; tap → muted; incoming mute affects only that phone; try Wi-Fi ↔ mobile data; Leave → no more audio |

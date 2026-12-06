@@ -108,3 +108,12 @@ dialog::backdrop {
 .sr-only-focusable:not(:focus) {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
 }
+
+/* I2-07 live microphone: steady glow while capture is live, a soft pulse only while speech is detected.
+   Reduced motion keeps the steady ring (the global rule above stops the pulse). */
+.mic-live { box-shadow: 0 0 0 4px var(--color-primary), 0 0 18px 6px rgb(8 122 104 / 0.55); }
+.mic-speaking { animation: mic-pulse 900ms ease-out infinite; }
+@keyframes mic-pulse {
+  0% { box-shadow: 0 0 0 4px var(--color-primary), 0 0 0 0 rgb(8 122 104 / 0.6); }
+  100% { box-shadow: 0 0 0 4px var(--color-primary), 0 0 0 16px rgb(8 122 104 / 0); }
+}

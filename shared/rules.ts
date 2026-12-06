@@ -82,6 +82,12 @@ export function tallyVotes(eligibleVoters: Record<string, true>, votes: Record<s
   return { accept, reject, eligible: uids.length, outcome };
 }
 
+/** I2-06: every frozen voter has one valid vote (never true for an empty electorate). */
+export function allVoted(eligibleVoters: Record<string, true> | undefined, votes: Record<string, Vote> | undefined): boolean {
+  const uids = Object.keys(eligibleVoters ?? {});
+  return uids.length > 0 && uids.every((u) => !!votes?.[u]);
+}
+
 /** Applies an approved change to the current destination/stops. */
 export function applyRouteChange(
   current: { destination: Place; stops: Place[] },

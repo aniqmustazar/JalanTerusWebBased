@@ -1,27 +1,58 @@
 "use client";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useState } from "react";
-import { formatDistance, formatDuration } from "@shared/guidance";
+import { useMemo, useState } from "react";
+import { MAX_FIX_AGE_MS } from "@shared/constants";
 import { targetStop, withIds } from "@shared/journey";
+import type { CopilotRoute } from "@shared/types";
 import { AppShell } from "@/components/AppShell";
 import { ImmersiveHeader, MapOverlay, MapShell } from "@/components/MapShell";
 import { IconButton } from "@/components/icons/AppIcon";
 import { Button, ErrorNotice, Notice, Spinner, useCommand } from "@/components/ui";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { RequireAuth } from "@/features/auth/RequireAuth";
-import { useCopilotSession } from "@/features/copilot/CopilotShared";
+import { LeftoverStops, nextBase, useCopilotSession, useDriverGuideValue } from "@/features/copilot/CopilotShared";
+import type { Position } from "@/features/locations/useLocation";
+import { GuidanceBanner, GuidanceCard, useNavSession } from "@/features/navigation/GuidancePanel";
 import { CopilotDestinationSheet, CopilotStopsSheet, routeMarkers } from "@/features/copilot/CopilotSheets";
 import { LegCarousel, LegLabel, useLegSelection } from "@/features/navigation/LegCarousel";
 import { MapsProvider, MapView } from "@/features/navigation/MapView";
 import { PlaceSearch } from "@/features/navigation/PlaceSearch";
-import { valueOf } from "@/hooks/useRtdb";
+import { useNow, useServerTimeOffset, valueOf } from "@/hooks/useRtdb";
 import { copilotCmd } from "@/lib/repositories/commands";
 
 /**
- * Passenger view (P01): same map shell as the driver. The passenger edits destination/stops and picks the driver's next
- * leg directly; the passenger's own GPS is never used (only the driver's progress completes stops).
+ * I2-01: the passenger sees the DRIVER's guidance — same route, turn arrow, distance and ETA — computed by the shared
+ * guidance code from the driver's published navigation position (copilotSessions/{id}/guide). The passenger's own GPS is
+ * never used and the passenger never completes a stop. Stale, paused or other-version guidance shows a waiting state.
  */
+function PassengerGuidance({ sessionId, route, driverName, children, rails }: {
+  sessionId: string; route: CopilotRoute; driverName: string; children: React.ReactNode; rails: React.ReactNode;
+}) {
+  const guide = valueOf(useDriverGuideValue(sessionId));
+  const offset = useServerTimeOffset();
+  const now = useNow(5000) + offset;
+  const fresh = !!guide && guide.routeVersion === route.version && now - guide.ts <= MAX_FIX_AGE_MS;
+  const position = useMemo<Position | null>(() => (guide && guide.routeVersion === route.version
+    ? { lat: guide.lat, lng: guide.lng, accuracy: guide.accuracy, heading: guide.heading ?? null, capturedAt: guide.ts - guide.ageMs - offset }
+    : null), [guide, route.version, offset]);
+  const nav = useNavSession<unknown>({ route, position, initialMode: "follow", autoReroute: false });
+  const waiting = !guide || guide.routeVersion !== route.version ? `Waiting for ${driverName}'s guidance on this route…`
+    : !fresh ? `${driverName}'s GPS update is delayed — showing the planned route`
+    : !guide.following ? `${driverName} has paused navigation` : null;
+  return (
+    <MapView markers={[...(position ? [{ id: "driver", position, label: driverName, kind: "me" as const, heading: nav.heading }] : []), ...routeMarkers(route)]}
+      personalPolyline={route.polyline} center={position} nav={nav.mapNav} immersive>
+      <MapOverlay
+        top={waiting ? <Notice tone="wait" title={waiting}>Turn guidance appears here as soon as the driver&apos;s phone is navigating.</Notice>
+          : <GuidanceBanner session={nav} destinationName={(targetStop({ stops: withIds(route.stops), target: route.target ?? null }) ?? route.destination).name} targetIsStop={!!route.target} />}
+        topLeft={rails}
+        bottom={<GuidanceCard session={nav}>{children}</GuidanceCard>} />
+    </MapView>
+  );
+}
+
+/** Passenger view (P01): the passenger edits destination/stops and picks the driver's next leg directly. */
 function Passenger() {
   const { sessionId } = useParams<{ sessionId: string }>();
   const { user } = useAuth();
@@ -53,8 +84,10 @@ function Passenger() {
           {s.route.status === "invalid" ? <Notice tone="error" title="The current route could not be read">You can still set a new destination. Details: {s.route.problem}.</Notice>
             : s.route.status === "loading" ? <Notice tone="wait" title="Loading the route…" />
             : <Notice tone="info" title="No destination yet">Set one below; the driver&apos;s screen updates directly.</Notice>}
-          {s.route.status !== "loading" ? <PlaceSearch label="Destination" onSelect={(p) => void cmd.run(() => copilotCmd.edit(sessionId, { type: "setDestination", placeId: p.placeId }, 0))} /> : null}
-          {cmd.busy ? <Notice tone="wait" title="Setting the destination…" /> : null}
+          {meta.arrived && s.route.status !== "loading" ? <Notice tone="success" title={`Arrived at ${meta.arrived.name}`}>Choose the next destination; the driver&apos;s screen updates directly.</Notice> : null}
+          {s.route.status !== "loading" ? <PlaceSearch label={meta.arrived ? "Choose destination" : "Destination"} onSelect={(p) => void cmd.run(() => copilotCmd.edit(sessionId, { type: "setDestination", placeId: p.placeId }, nextBase(meta, null)))} /> : null}
+          {s.route.status !== "loading" ? <LeftoverStops sessionId={sessionId} meta={meta} cmd={cmd} /> : null}
+          {cmd.busy ? <Notice tone="wait" title="Updating…" /> : null}
           {cmd.error ? <ErrorNotice error={cmd.error} /> : null}
         </div>
       </AppShell>
@@ -71,21 +104,14 @@ function Passenger() {
       header={<ImmersiveHeader mode="Co-Pilot" title={<LegLabel stop={tStop} destination={route.destination} bold />}
         subtitle={<span className="flex items-center gap-2">{tStop ? <LegLabel stop={null} destination={route.destination} /> : null}<span>· with {meta.driverName}</span></span>}
         actions={leave} />}>
-      <MapView markers={routeMarkers(route)} personalPolyline={route.polyline} immersive>
-        <MapOverlay
-          top={cmd.error ? <ErrorNotice error={cmd.error} /> : undefined}
-          topLeft={<>
-            <IconButton icon="changeDestination" label="Change destination" onClick={() => setSheet(sheet === "dest" ? null : "dest")} aria-expanded={sheet === "dest"} />
-            <IconButton icon="editStops" label="Add or remove stops" badge={stops.length || null} onClick={() => setSheet(sheet === "stops" ? null : "stops")} aria-expanded={sheet === "stops"} />
-          </>}
-          bottom={
-            <section aria-label="Driver's next leg" className="rounded-card border border-outline bg-surface px-3 py-2 shadow-[var(--shadow-float)]">
-              <p className="text-title font-bold text-primary">{formatDuration(route.etaSec)} <span className="text-base font-normal text-secondary">· {formatDistance(route.distanceM)} · planned from the driver</span></p>
-              <LegCarousel stops={stops} destination={route.destination} target={route.target ?? null} pendingKey={legs.pending} onSelect={(k) => void legs.select(k)} />
-              {legs.error ? <ErrorNotice error={legs.error} title="Could not route there — the driver stays on the previous leg" /> : null}
-            </section>
-          } />
-      </MapView>
+      <PassengerGuidance sessionId={sessionId} route={route} driverName={meta.driverName} rails={<>
+        <IconButton icon="changeDestination" label="Change destination" onClick={() => setSheet(sheet === "dest" ? null : "dest")} aria-expanded={sheet === "dest"} />
+        <IconButton icon="editStops" label="Add or remove stops" badge={stops.length || null} onClick={() => setSheet(sheet === "stops" ? null : "stops")} aria-expanded={sheet === "stops"} />
+      </>}>
+        <LegCarousel stops={stops} destination={route.destination} target={route.target ?? null} pendingKey={legs.pending} onSelect={(k) => void legs.select(k)} />
+        {legs.error ? <ErrorNotice error={legs.error} title="Could not route there — the driver stays on the previous leg" /> : null}
+        {cmd.error ? <ErrorNotice error={cmd.error} /> : null}
+      </PassengerGuidance>
     </MapShell>
   );
 }

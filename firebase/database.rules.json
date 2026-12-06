@@ -97,6 +97,36 @@
         "voice": {
           ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)"
         },
+        "rtc": {
+          "peers": {
+            ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)",
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid && (!newData.exists() || (root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && root.child('rooms').child($roomId).child('meta').child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)))",
+              ".validate": "newData.hasChildren(['gen', 'mic', 'ts'])",
+              "gen": { ".validate": "newData.isString() && newData.val().length >= 8 && newData.val().length <= 40" },
+              "mic": { ".validate": "newData.isBoolean()" },
+              "ts": { ".validate": "newData.val() === now" },
+              "$other": { ".validate": false }
+            }
+          },
+          "inbox": {
+            "$to": {
+              ".read": "auth != null && auth.uid === $to && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'",
+              ".write": "auth != null && auth.uid === $to && !newData.exists()",
+              "$msgId": {
+                ".write": "auth != null && ((auth.uid === $to && !newData.exists()) || (!data.exists() && newData.exists() && $to !== auth.uid && newData.child('from').val() === auth.uid && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && root.child('rooms').child($roomId).child('participants').child($to).child('status').val() === 'active' && root.child('rooms').child($roomId).child('rtc').child('peers').child($to).exists() && root.child('rooms').child($roomId).child('meta').child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)))",
+                ".validate": "$msgId.length <= 40 && newData.hasChildren(['from', 'fromGen', 'toGen', 'kind', 'data', 'ts'])",
+                "from": { ".validate": "newData.isString()" },
+                "fromGen": { ".validate": "newData.isString() && newData.val().length <= 40" },
+                "toGen": { ".validate": "newData.isString() && newData.val().length <= 40" },
+                "kind": { ".validate": "newData.val() === 'offer' || newData.val() === 'answer' || newData.val() === 'ice'" },
+                "data": { ".validate": "newData.isString() && newData.val().length <= 20000" },
+                "ts": { ".validate": "newData.val() === now" },
+                "$other": { ".validate": false }
+              }
+            }
+          }
+        },
         "walkie": {
           ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)",
           ".indexOn": ["createdAt", "expiresAt"]
@@ -119,6 +149,20 @@
           "heading": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 360" },
           "ageMs": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 600000" },
           "ts": { ".validate": "newData.val() === now" },
+          "$other": { ".validate": false }
+        },
+        "guide": {
+          ".read": "auth != null && (root.child('copilotSessions').child($sessionId).child('meta').child('driverUid').val() === auth.uid || (root.child('copilotSessions').child($sessionId).child('meta').child('copilotUid').val() === auth.uid && root.child('copilotSessions').child($sessionId).child('meta').child('status').val() === 'occupied'))",
+          ".write": "auth != null && root.child('copilotSessions').child($sessionId).child('meta').child('driverUid').val() === auth.uid && (root.child('copilotSessions').child($sessionId).child('meta').child('status').val() === 'openSlot' || root.child('copilotSessions').child($sessionId).child('meta').child('status').val() === 'occupied')",
+          ".validate": "newData.hasChildren(['lat', 'lng', 'accuracy', 'ageMs', 'ts', 'routeVersion', 'following'])",
+          "lat": { ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90" },
+          "lng": { ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180" },
+          "accuracy": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000" },
+          "heading": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 360" },
+          "ageMs": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 600000" },
+          "ts": { ".validate": "newData.val() === now" },
+          "routeVersion": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+          "following": { ".validate": "newData.isBoolean()" },
           "$other": { ".validate": false }
         },
         "route": {

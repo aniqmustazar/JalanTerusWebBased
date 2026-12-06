@@ -4,7 +4,7 @@ import { HttpsError } from "firebase-functions/v2/https";
 import {
   AWAITING_HOST_MS, ROUTE_APPLY_LEASE_MS, ROUTE_APPLY_MAX_AUTO_ATTEMPTS, ROUTE_ORIGIN_MAX_AGE_MS,
 } from "../../../../shared/constants";
-import { applyRouteChange, hostFixAgeMs, tallyVotes } from "../../../../shared/rules";
+import { allVoted, applyRouteChange, hostFixAgeMs, tallyVotes } from "../../../../shared/rules";
 import { parseStoredRoute } from "../../../../shared/routeData";
 import type { MemberLocation, RoomMeta, Round, SharedRoute } from "../../../../shared/types";
 import { db, now } from "../core/admin";
@@ -15,19 +15,28 @@ import { computeRoute } from "../providers/google";
 
 const roundRef = (roomId: string, roundId: string) => db().ref(`rooms/${roomId}/rounds/${roundId}`);
 
-/** Closes an open round once: at/after expiresAt, or early (host, Free Control). Returns the current round. */
-export async function finalizeRound(roomId: string, roundId: string, early = false): Promise<Round | null> {
+export type CloseBy = "deadline" | "host" | "allVoted";
+
+/**
+ * Closes an open round once: at/after expiresAt (deadline), early by the host, or as soon as every frozen voter has
+ * voted (allVoted, I2-06). The transaction re-checks the condition on committed data, so concurrent last votes,
+ * the deadline task and a host End converge on exactly one close. Returns the current round.
+ */
+export async function finalizeRound(roomId: string, roundId: string, by: CloseBy): Promise<Round | null> {
   const t = now();
   const { snapshot } = await roundRef(roomId, roundId).transaction((r: Round | null) => {
     if (r === null) return null;
     if (r.status !== "open") return;
-    if (!early && t < r.expiresAt) return;
+    const due = t >= r.expiresAt;
+    if (by === "deadline" && !due) return;
+    if (by === "allVoted" && !allVoted(r.eligibleVoters, r.votes)) return;
     const tally = tallyVotes(r.eligibleVoters ?? {}, r.votes);
     const next: Round = {
       ...r,
       status: tally.outcome,
       closedAt: t,
-      closedBy: early ? "host" : "deadline",
+      // A deadline that has already passed is the truthful reason even if another path got here first.
+      closedBy: by === "host" && !due ? "host" : by === "allVoted" && !due ? "allVoted" : "deadline",
       tally: { accept: tally.accept, reject: tally.reject, eligible: tally.eligible },
     };
     if (tally.outcome === "awaitingHost") next.awaitingHostExpiresAt = t + AWAITING_HOST_MS;
@@ -56,8 +65,9 @@ export async function reconcileRound(roomId: string, roundId: string): Promise<R
   const t = now();
 
   if (round.status === "open") {
-    if (t < round.expiresAt) return round;
-    round = await finalizeRound(roomId, roundId, false);
+    const by: CloseBy | null = t >= round.expiresAt ? "deadline" : allVoted(round.eligibleVoters, round.votes) ? "allVoted" : null;
+    if (!by) return round;
+    round = await finalizeRound(roomId, roundId, by);
     if (!round) return null;
   }
 

@@ -29,7 +29,8 @@ const TONE: Record<Tone, string> = {
  */
 export function IconButton({ icon, label, tone = "light", size = "md", busy, badge, className = "", disabled, ...rest }:
   Omit<ButtonHTMLAttributes<HTMLButtonElement>, "aria-label"> & { icon: IconKey; label: string; tone?: Tone; size?: "md" | "lg"; busy?: boolean; badge?: string | number | null }) {
-  const box = size === "lg" ? "size-16" : "size-14";
+  // I2-12: 48 px controls on phones (still ≥ 44–48 px targets), 56 px from the sm breakpoint.
+  const box = size === "lg" ? "size-14 sm:size-16" : "size-12 sm:size-14";
   return (
     <button type="button" {...rest} aria-label={label} title={label} disabled={disabled || busy} aria-busy={busy || undefined}
       className={`press relative inline-flex ${box} shrink-0 items-center justify-center rounded-full border shadow-[0_2px_10px_rgb(20_46_43/0.22)] disabled:opacity-55 ${TONE[tone]} ${className}`}>

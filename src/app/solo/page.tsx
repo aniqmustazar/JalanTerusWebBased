@@ -39,9 +39,11 @@ const MODES = [{ value: "DRIVE" as const, label: "Car" }, { value: "TWO_WHEELER"
 type Conflict = { sessionId: string; existing: CopilotRoute; journey: Journey; origin: LatLng };
 type SheetKind = "dest" | "stops" | null;
 
-function SoloNav({ journey, setJourney, route, setRoute, position, paused, initialMode, onStop }: {
+const DEST = "__destination";
+
+function SoloNav({ journey, setJourney, route, setRoute, position, paused, initialMode, onStop, onArrived }: {
   journey: SoloJourney; setJourney: (j: SoloJourney) => void; route: RouteGeometry; setRoute: (r: RouteGeometry) => void;
-  position: Position | null; paused: boolean; initialMode: CameraMode; onStop: () => void;
+  position: Position | null; paused: boolean; initialMode: CameraMode; onStop: () => void; onArrived: () => void;
 }) {
   const live = useRef(journey);
   live.current = journey;
@@ -66,7 +68,9 @@ function SoloNav({ journey, setJourney, route, setRoute, position, paused, initi
   const tStop = targetStop(journey);
 
   // N01: reaching the active stop removes it for good and continues to the next stop after it (or the destination).
-  useStopArrival(tStop, nav.progress.view, position, tStop ? nav.progress.view?.remainingM ?? null : null, (sid) => {
+  // I2-11: reaching the main destination (same confirmation rules) ends the journey and clears its route.
+  useStopArrival(tStop ?? { ...journey.destination, sid: DEST }, nav.progress.view, position, nav.progress.view?.remainingM ?? null, (sid) => {
+    if (sid === DEST) { onArrived(); return; }
     const next = { ...live.current, ...completeStop(live.current, sid) };
     setJourney(next); // completion is local and immediate; the next leg is routed below
     setLegError(null);
@@ -218,6 +222,7 @@ function Solo() {
   const [journey, setJourney] = useState<SoloJourney | null>(null);
   const [route, setRoute] = useState<RouteGeometry | null>(null);
   const [initialMode, setInitialMode] = useState<CameraMode>("preview");
+  const [arrived, setArrived] = useState<string | null>(null);
   const { position, error: geoError, paused } = useWatchPosition(!!route);
   const cmd = useCommand();
 
@@ -238,7 +243,7 @@ function Solo() {
       const origin = position ?? (await getFreshFix()).fix;
       return planLeg({ lat: origin.lat, lng: origin.lng }, j);
     });
-    if (r) { setJourney(j); setRoute(r); }
+    if (r) { setJourney(j); setRoute(r); setArrived(null); }
   }
 
   if (route && journey) {
@@ -247,6 +252,11 @@ function Solo() {
         <SoloNav journey={journey} setJourney={setJourney} route={route} setRoute={setRoute} position={position} paused={paused} initialMode={initialMode}
           onStop={() => {
             setDestination(journey.destination); setStops(journey.stops); setMode(journey.mode);
+            setRoute(null); setJourney(null); setInitialMode("preview");
+          }}
+          onArrived={() => {
+            // Route, guidance and speech end here; unfinished (bypassed) stops stay listed for the next journey.
+            setArrived(journey.destination.name); setDestination(null); setStops(journey.stops); setMode(journey.mode);
             setRoute(null); setJourney(null); setInitialMode("preview");
           }} />
         {geoError ? <div className="fixed inset-x-2 top-20 z-40 mx-auto max-w-md"><ErrorNotice error={geoError} /></div> : null}
@@ -262,10 +272,11 @@ function Solo() {
         <div className="flex flex-col gap-4">
           <Card aria-label="Plan route">
             <div className="flex flex-col gap-4">
-              <Notice tone="info" title="Plan while safely stopped">Search and typing are for setup. Driving actions use large single taps.</Notice>
+              {arrived ? <Notice tone="success" title={`You have arrived at ${arrived}`}>Choose a destination or add a stop to start a new journey.</Notice>
+                : <Notice tone="info" title="Plan while safely stopped">Search and typing are for setup. Driving actions use large single taps.</Notice>}
               <Segmented legend="Travel mode" value={mode} onChange={setMode} options={MODES} />
               {mode === "TWO_WHEELER" ? <NoticeTravelMode /> : null}
-              <PlaceSearch label="Destination" near={position} onSelect={(p) => setDestination(p)} />
+              <PlaceSearch label={arrived ? "Choose destination" : "Destination"} near={position} onSelect={(p) => setDestination(p)} />
               {destination ? <p>Destination: <strong>{destination.name}</strong></p> : null}
               {stops.length < MAX_STOPS ? <PlaceSearch label="Add a stop (optional)" near={position} onSelect={(p) => setStops((s) => [...s, { ...p, sid: newStopId() }])} /> : null}
               {stops.length ? (

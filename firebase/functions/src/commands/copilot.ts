@@ -30,7 +30,8 @@ const Input = z.discriminatedUnion("action", [
   // N03: driver or current passenger picks which remaining stop (or the destination) the driver is guided to.
   z.object({ action: z.literal("selectTarget"), sessionId: Id, target: Sid.nullable(), baseVersion: BaseVersion }),
   // N01/N02: only the DRIVER's device reports arrival at the active target stop (passenger GPS never completes a stop).
-  z.object({ action: z.literal("arrive"), sessionId: Id, sid: Sid, origin: LatLngSchema, baseVersion: BaseVersion }),
+  // I2-11: sid null = the MAIN destination (journey finished: the route is cleared, the session stays open).
+  z.object({ action: z.literal("arrive"), sessionId: Id, sid: Sid.nullable(), origin: LatLngSchema, baseVersion: BaseVersion }),
   // Owner decision (5 Dec 2026): the current passenger (or the driver) changes destination/stops directly — no driver approval.
   z.object({ action: z.literal("edit"), sessionId: Id, change: ChangeInput, baseVersion: BaseVersion }),
   z.object({ action: z.literal("leave"), sessionId: Id }),
@@ -44,7 +45,11 @@ interface SessionNode {
   proposals?: unknown; // legacy approval-flow data: never applied, removed when the session ends
   route?: CopilotRoute | null;
   driverFix?: MemberLocation | null; // written by the driver's device (Rules); backend-only read
+  guide?: unknown; // I2-01 driver-written guidance view for the current passenger (Rules)
 }
+
+/** Version of the current route, or of the journey that just arrived (keeps versions monotonic after a cleared route). */
+const currentVersion = (s: Pick<SessionNode, "meta" | "route">) => s.route?.version ?? s.meta.arrived?.version ?? 0;
 
 const newToken = () => randomBytes(24).toString("base64url"); // 192-bit single-use token (CP-07)
 const sameToken = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -79,15 +84,29 @@ async function driverOrigin(sessionId: string): Promise<LatLng> {
   return { lat: fix.lat, lng: fix.lng };
 }
 
-async function commitRoute(sessionId: string, uid: string, baseVersion: number, next: Next): Promise<number> {
+/** next = null clears the route (arrival); `leftover` = the unfinished stop occurrences kept for the next journey. */
+async function commitRoute(sessionId: string, uid: string, baseVersion: number, next: Next | null, leftover: Stop[] = []): Promise<number> {
   let outcome = "missing" as "ok" | "missing" | "ended" | "denied" | "stale";
   await db().ref(`copilotSessions/${sessionId}`).transaction((s: SessionNode | null) => {
     if (s === null) { outcome = "missing"; return null; } // null also forces a retry with the real value
     if (s.meta.status === "ended") { outcome = "ended"; return; }
     if (!canEdit(s.meta, uid)) { outcome = "denied"; return; }
-    if ((s.route?.version ?? 0) !== baseVersion) { outcome = "stale"; return; }
+    if (currentVersion(s) !== baseVersion) { outcome = "stale"; return; }
     outcome = "ok";
-    return { ...s, route: { ...next, version: baseVersion + 1, updatedAt: now() } satisfies CopilotRoute };
+    if (next === null) {
+      // I2-11: main destination reached (or a leftover stop removed after it) — clear the route for both screens,
+      // remember what was reached and keep bypassed stops with their identities. Nothing is routed to them here.
+      const prev = s.meta.arrived;
+      const arrived = {
+        name: s.route?.destination.name ?? prev?.name ?? "destination",
+        at: s.route ? now() : prev?.at ?? now(),
+        version: baseVersion + 1,
+        stops: leftover,
+        travelMode: s.route?.travelMode ?? prev?.travelMode ?? "DRIVE",
+      };
+      return { ...s, route: null, meta: { ...s.meta, arrived, updatedAt: now() } };
+    }
+    return { ...s, meta: { ...s.meta, arrived: null }, route: { ...next, version: baseVersion + 1, updatedAt: now() } satisfies CopilotRoute };
   });
   if (outcome === "missing") fail("SESSION_NOT_FOUND");
   if (outcome === "ended") fail("SESSION_ENDED");
@@ -206,6 +225,12 @@ export const copilot = onCall({ ...callableOpts, secrets: [ROUTES_KEY] }, async 
         const was: Leg = { stops: withIds(current.stops), target: current.target ?? null };
         // Only the active target can be reached; anything else (stale screen, bypassed stop) is refused.
         if (normalizeTarget(was) !== input.sid) fail("ROUTE_CHANGED");
+        if (input.sid === null) {
+          // was.stops holds only unfinished occurrences (reached ones were removed when reached): they stay bypassed.
+          const version = await commitRoute(sessionId, uid, input.baseVersion, null, was.stops);
+          logSafe("copilot_arrived", { sessionId, version });
+          return { version };
+        }
         const leg = completeStop(was, input.sid);
         const geometry = await planLeg(input.origin, current.destination, leg, current.travelMode);
         const version = await commitRoute(sessionId, uid, input.baseVersion, { ...geometry, destination: current.destination, ...leg, travelMode: current.travelMode });
@@ -218,9 +243,9 @@ export const copilot = onCall({ ...callableOpts, secrets: [ROUTES_KEY] }, async 
         if (meta.status === "ended") fail("SESSION_ENDED");
         if (!canEdit(meta, uid)) fail("NOT_COPILOT");
         const current = await readStoredRoute<CopilotRoute>(`copilotSessions/${sessionId}/route`);
-        if ((current?.version ?? 0) !== input.baseVersion) fail("ROUTE_CHANGED"); // stop indexes refer to that version
-        const origin = await driverOrigin(sessionId);
-        let leg: Leg = { stops: withIds(current?.stops ?? []), target: current?.target ?? null };
+        if ((current?.version ?? meta.arrived?.version ?? 0) !== input.baseVersion) fail("ROUTE_CHANGED"); // stop indexes refer to that version
+        // After arrival there is no route: the bypassed stops kept in meta.arrived are the stop list (same sids).
+        let leg: Leg = { stops: withIds(current?.stops ?? meta.arrived?.stops ?? []), target: current?.target ?? null };
         leg.target = current ? normalizeTarget(leg) : null;
         let destination: Place | null = current?.destination ?? null;
         const change = input.change;
@@ -228,6 +253,12 @@ export const copilot = onCall({ ...callableOpts, secrets: [ROUTES_KEY] }, async 
           const victim = leg.stops[change.stopIndex];
           if (!victim) fail("INVALID_CHANGE");
           leg = removeStopFrom(leg, victim.sid);
+          if (!current) {
+            // No journey to re-plan: just drop the leftover occurrence (no provider call, no route created).
+            const version = await commitRoute(sessionId, uid, input.baseVersion, null, leg.stops);
+            logSafe("copilot_route_edit", { sessionId, by: meta.driverUid === uid ? "driver" : "copilot", change: change.type, version });
+            return { version };
+          }
         } else {
           if (change.type === "addStop" && !current) fail("ROUTE_NOT_SET");
           if (change.type === "addStop" && leg.stops.length >= MAX_STOPS) fail("INVALID_CHANGE");
@@ -236,8 +267,10 @@ export const copilot = onCall({ ...callableOpts, secrets: [ROUTES_KEY] }, async 
           else destination = place;
         }
         if (!destination) fail("ROUTE_NOT_SET");
-        const travelMode = current?.travelMode ?? "DRIVE";
-        const geometry = await planLeg(origin, destination, leg, travelMode);
+        const travelMode = current?.travelMode ?? meta.arrived?.travelMode ?? "DRIVE";
+        // A new destination after arrival goes straight there (target null): leftover stops stay bypassed but
+        // selectable — never an automatic detour back to them.
+        const geometry = await planLeg(await driverOrigin(sessionId), destination, leg, travelMode);
         const version = await commitRoute(sessionId, uid, input.baseVersion, { ...geometry, destination, ...leg, travelMode });
         logSafe("copilot_route_edit", { sessionId, by: meta.driverUid === uid ? "driver" : "copilot", change: change.type, version });
         return { version };
@@ -261,6 +294,7 @@ export const copilot = onCall({ ...callableOpts, secrets: [ROUTES_KEY] }, async 
         await db().ref(`copilotSessions/${sessionId}`).transaction((s: SessionNode | null) => {
           if (s === null) return null;
           if (s.meta.status === "ended") return;
+          // driverFix/guide are dropped here: an ended session publishes no position or guidance.
           return { meta: { ...s.meta, status: "ended", copilotUid: null, copilotName: null, updatedAt: now() }, joinToken: null, proposals: null, route: s.route ?? null };
         });
         await db().ref(`copilotByDriver/${uid}`).remove();

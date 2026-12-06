@@ -6,7 +6,9 @@ import type { LatLng, RouteGeometry } from "@shared/types";
 import { Button, ErrorNotice, Notice } from "@/components/ui";
 import type { Position } from "@/features/locations/useLocation";
 import { useNow } from "@/hooks/useRtdb";
+import { IconButton } from "@/components/icons/AppIcon";
 import { ManeuverIcon, maneuverWords } from "./ManeuverIcon";
+import { useVoiceGuidance } from "./voiceGuidance";
 import type { MapNav } from "./MapView";
 import { useMovementHeading, useNavCamera, useRecalculation, useRouteProgress, type CameraMode } from "./useNavigation";
 
@@ -49,6 +51,8 @@ export function GuidanceBanner({ session, destinationName, paused, targetIsStop 
   const where = destinationName ?? "destination";
   const nextText = next ? (next.instruction || maneuverWords(next.maneuver)) : `Arrive at ${where}`;
   const distance = next ? next.distanceM : v?.remainingM ?? 0;
+  // I2-02: this banner owns the spoken guidance for its journey (mute is per device, independent of room audio).
+  const voice = useVoiceGuidance({ view: v, routeKey: session.route, active: session.camera.mode !== "preview" && !paused, fixAt: position?.capturedAt ?? null, where, targetIsStop: !!targetIsStop });
   const sentence = !v ? "Waiting for your location to start guidance."
     : arrived ? (targetIsStop ? `Arriving at stop ${where}.` : `You have arrived at ${where}.`) : `Next: ${nextText}.`;
   return (
@@ -66,14 +70,20 @@ export function GuidanceBanner({ session, destinationName, paused, targetIsStop 
         ) : <p className="py-1 font-semibold text-white">Waiting for your location to start guidance…</p>}
         <p className="sr-only" aria-live="polite">{sentence}</p>
       </section>
-      <div className="flex flex-wrap gap-1.5" role="status">
+      <div className="flex items-start gap-1.5">
+      <div className="flex min-w-0 flex-1 flex-wrap gap-1.5" role="status">
         {paused ? <Chip tone="amber">Paused — page hidden</Chip> : null}
         {stale && !paused ? <Chip tone="amber">GPS update delayed</Chip> : null}
         {v?.status === "weakSignal" && v.accuracyM !== null ? <Chip tone="amber">Weak GPS ±{Math.round(v.accuracyM)} m (needs ≤ {MAX_ACCURACY_M} m)</Chip> : null}
         {v?.status === "offRoute" ? <Chip tone="red">Off route{recalc.state.k === "running" ? " — rerouting…" : ""}</Chip> : null}
         {recalc.state.k === "needsFix" ? <Chip tone="amber">Rerouting needs a fresh GPS fix ≤ {MAX_ACCURACY_M} m</Chip> : null}
+        {voice.state === "blocked" ? <Chip tone="amber">Tap the speaker to enable voice</Chip> : null}
       </div>
-    </div>
+      {voice.state !== "unsupported" ? (
+        <IconButton icon={voice.state === "on" ? "voiceOn" : "voiceOff"} aria-pressed={voice.state === "on"} onClick={voice.toggle}
+          label={voice.state === "on" ? "Voice guidance on — tap to mute" : voice.state === "blocked" ? "Enable voice guidance" : "Voice guidance muted — tap to unmute"} />
+      ) : null}
+      </div>
   );
 }
 

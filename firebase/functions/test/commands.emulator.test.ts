@@ -185,15 +185,24 @@ describe("C05 timed voting with host early end", () => {
     await expect(voting.run(req("rider", { action: "startVote", roomId, change: { type: "removeStop", stopIndex: 0 }, mode: "free", durationSec: 60 })))
       .rejects.toMatchObject({ details: { reason: "INVALID_INPUT" } });
   });
-  it("a member proposes, the host votes and ends a TIMED round early; valid votes decide (tie -> awaiting host)", async () => {
+  it("the host ends a TIMED round early before everyone voted; valid votes decide", async () => {
     const roomId = await roomWithRoute();
+    await rooms.run(req("hostB", { action: "requestJoin", via: "code", code: (await db.ref(`rooms/${roomId}/meta/code`).get()).val(), fix: fix(0.0001) }));
     const { roundId } = await voting.run(req("rider", { action: "startVote", roomId, change: { type: "removeStop", stopIndex: 0 }, durationSec: 120 }));
     await voting.run(req("hostA", { action: "castVote", roomId, roundId, choice: "reject" }));
     await expect(voting.run(req("rider", { action: "endVote", roomId, roundId }))).rejects.toMatchObject({ details: { reason: "NOT_HOST" } });
     const r = await voting.run(req("hostA", { action: "endVote", roomId, roundId }));
     expect(r.status).toBe("awaitingHost"); // 1 accept (proposer) vs 1 reject: never forced to approval
     const round = (await db.ref(`rooms/${roomId}/rounds/${roundId}`).get()).val();
-    expect(round).toMatchObject({ mode: "timed", closedBy: "host", tally: { accept: 1, reject: 1, eligible: 2 } });
+    expect(round).toMatchObject({ mode: "timed", closedBy: "host", tally: { accept: 1, reject: 1, eligible: 3 } });
+  });
+  it("I2-06: the last frozen vote closes the round immediately (2/2, tie -> awaiting host)", async () => {
+    const roomId = await roomWithRoute();
+    const { roundId } = await voting.run(req("rider", { action: "startVote", roomId, change: { type: "removeStop", stopIndex: 0 }, durationSec: 120 }));
+    const r = await voting.run(req("hostA", { action: "castVote", roomId, roundId, choice: "reject" }));
+    expect(r.status).toBe("awaitingHost");
+    const round = (await db.ref(`rooms/${roomId}/rounds/${roundId}`).get()).val();
+    expect(round).toMatchObject({ closedBy: "allVoted", tally: { accept: 1, reject: 1, eligible: 2 } });
   });
   it("the host can propose too, and its own proposal counts as Accept", async () => {
     const roomId = await roomWithRoute();

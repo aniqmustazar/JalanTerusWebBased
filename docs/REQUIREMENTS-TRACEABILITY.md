@@ -98,7 +98,7 @@ AT-17, AT-18, AT-37 excluded with these rows; AI parts of AT-22 and AT-26 remove
 | MUSIC-05 | Cross-phone listening gated | Superseded | Src | No cross-phone/shared playback is claimed; status only from Spotify API | — | — | — | — |
 | MUSIC-06 | Own Spotify app + host metadata | Web-adapted | Src | "Open your Spotify (external playback)" link; no host metadata | — | `app/music` | AT-38 → handoff check | Link is limited capability |
 
-## Walkie Talkie — **Release-to-send adaptation (X-02, X-03)**
+## Walkie Talkie — **Release-to-send adaptation (X-02, X-03)** — superseded 6 Dec 2026 by live room audio (I2-07, see DECISIONS §8); rows below are history
 
 | ID | Original | Disp. | State | Current behaviour | Backend | Data / Rules | Code | AT | Limits |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

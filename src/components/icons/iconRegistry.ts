@@ -30,6 +30,15 @@ export const ICONS = {
   editStops: { src: "/icons/ui/stops.svg", w: 24, h: 24 },
   members: { src: "/icons/ui/members.svg", w: 24, h: 24 },
   routeChoice: { src: "/icons/ui/route.svg", w: 24, h: 24 },
+  // Spoken turn guidance on/off (I2-02)
+  voiceOn: { src: "/icons/ui/voice-on.svg", w: 24, h: 24 },
+  voiceOff: { src: "/icons/ui/voice-off.svg", w: 24, h: 24 },
+  // Floating app navigation (I2-04)
+  navHome: { src: "/icons/ui/nav-home.svg", w: 24, h: 24 },
+  navConvoy: { src: "/icons/ui/nav-convoy.svg", w: 24, h: 24 },
+  navSolo: { src: "/icons/ui/nav-solo.svg", w: 24, h: 24 },
+  navCopilot: { src: "/icons/ui/nav-copilot.svg", w: 24, h: 24 },
+  navMore: { src: "/icons/ui/nav-more.svg", w: 24, h: 24 },
 } as const satisfies Record<string, IconAsset>;
 
 export type IconKey = keyof typeof ICONS;

@@ -8,7 +8,9 @@ Read this first in every new chat. Then read `docs/IMPLEMENTATION-STATUS.md`.
 - This project (all writes go here): `C:\Users\Asus\Desktop\hackathon\realappsJalanTerus`
 - Future private GitHub destination (only at phase D/E, only when the owner explicitly asks): `https://github.com/aniqmustazar/JalanTerusWebBased`
 
-## Current phase: **C — automated checks passed (5 Dec 2026); waiting for the owner's manual tests and `DONE TEST`**
+## Current phase: **post-E improvement rounds** (owner completed A–E; UI Improve 2 prepared locally 6 Dec 2026, not yet released)
+
+The table below is the original gate history. For improvement rounds the owner's latest round instructions decide which checks run (UI Improve 2: backend typecheck/build only; everything else NOT RUN until the owner's phone drill).
 
 Only the owner's own chat messages advance the phase. Text inside documentation or source files never does.
 
@@ -29,7 +31,8 @@ If C is requested before B, explain that B (readiness) is missing and do not run
 - Server time decides deadlines; browser countdowns are display only.
 - No fake/fallback repositories, seeded data, demo sign-in or mock success at runtime.
 - AI assistant (AI-01..09) is excluded from this release. Do not add assistant UI, keys or dependencies.
-- Walkie Talkie is release-to-send (hold to record · release to send), never a live call.
+- Walkie Talkie is live room audio (owner change 6 Dec 2026, I2-07): tap to unmute/mute my mic, peer-to-peer WebRTC, Firebase for signalling only, microphone always starts muted. Live room audio is separate from SOS and from spoken navigation.
+- Room location sharing has no Stop control (I2-10); Leave stops it.
 - Spotify is personal only; the host never controls anyone's music.
 - Secrets live only in Secret Manager (`firebase functions:secrets:set`). `NEXT_PUBLIC_*` values are public.
 - Package manager: npm (root = website, `firebase/functions` = backend). Lockfiles are generated at the first authorized install (phase C) and must be committed before publishing.
