@@ -1,8 +1,9 @@
-// Scheduled maintenance: deadline backstop, 24-hour inactivity end, media expiry, Co-Pilot and bookkeeping cleanup.
+// Scheduled maintenance: deadline backstop, room expiry (R02) and 24-hour inactivity end, media expiry, Co-Pilot and bookkeeping cleanup.
 // Every sweep reads bounded, indexed pages and every per-record step is idempotent, so retries and overlapping runs are safe.
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { COPILOT_ENDED_RETENTION_MS, COPILOT_INACTIVE_MS, RATE_LIMITS, ROOM_INACTIVITY_MS } from "../../../../shared/constants";
 import type { CopilotMeta, MemberLocation, Presence, RoomMeta } from "../../../../shared/types";
+import { isExpired } from "../../../../shared/expiry";
 import { db, now, ROUTES_KEY } from "../core/admin";
 import { logSafe } from "../core/errors";
 import { mapLimit } from "../core/pool";
@@ -25,6 +26,8 @@ const msg = (err: unknown) => (err instanceof Error ? err.message : "unknown");
 async function checkRoom(roomId: string, t: number): Promise<"ended" | "live"> {
   const meta = (await db().ref(`rooms/${roomId}/meta`).get()).val() as RoomMeta | null;
   if (!meta || meta.status !== "active") { await endRoomData(roomId, "inactivity"); return "ended"; }
+  // R02 backstop: access already ended at the deadline (guards + Rules); this physically deletes it.
+  if (isExpired(meta, t)) { await endRoomData(roomId, "expired"); return "ended"; }
   // U-03: inactivity = latest of lastActivityAt, newest location ts, newest presence change.
   // latest >= lastActivityAt, so member reads are only needed once lastActivityAt alone is 24 h old.
   let latest = meta.lastActivityAt ?? meta.createdAt;

@@ -1,7 +1,8 @@
 // Fixed-endpoint adapters for Google Places (New) and Routes. Never accept URLs from clients.
 import { MAX_ROUTE_STEPS } from "../../../../shared/constants";
 import type { LatLng, Place, RouteGeometry, RouteStep, TravelMode } from "../../../../shared/types";
-import { ROUTES_KEY } from "../core/admin";
+import { EMULATOR, ROUTES_KEY } from "../core/admin";
+import { fakePlace, fakeRoute } from "./emulatorFake";
 import { fail, logSafe } from "../core/errors";
 
 const PLACES_URL = "https://places.googleapis.com/v1/places/";
@@ -23,6 +24,7 @@ async function call(provider: "places" | "routes", url: string, init: RequestIni
 
 /** Resolves a Places (New) place ID to verified name and coordinates (PLACE_UNRESOLVED if unknown). */
 export async function resolvePlace(placeId: string): Promise<Place> {
+  if (EMULATOR) return fakePlace(placeId); // local emulator: no provider request
   const res = await call("places", PLACES_URL + encodeURIComponent(placeId), {
     headers: { "X-Goog-Api-Key": ROUTES_KEY.value(), "X-Goog-FieldMask": "id,displayName,location" },
   });
@@ -63,6 +65,7 @@ interface RoutesResponse {
 
 /** Computes one route with the server credential. Throws PROVIDER_UNAVAILABLE / TRAVEL_MODE_UNSUPPORTED. */
 export async function computeRoute(origin: LatLng, destination: Waypoint, stops: Waypoint[], travelMode: TravelMode): Promise<RouteGeometry> {
+  if (EMULATOR) return fakeRoute(origin, destination, stops, travelMode); // local emulator: no provider request
   const res = await call("routes", ROUTES_URL, {
     method: "POST",
     headers: {

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MAX_ACCURACY_M } from "@shared/constants";
 import { bearingDeg, decodePolyline, distanceM } from "@shared/geo";
 import { advanceTracker, buildTrack, initialTracker, rerouteGate, type NavView, type TrackerState } from "@shared/guidance";
+import { STOP_ARRIVAL_FIXES, stopArrivalStep, type Stop } from "@shared/journey";
 import type { LatLng, RouteGeometry } from "@shared/types";
 import { toAppError, type AppError } from "@/lib/errors/appError";
 import type { Position } from "@/features/locations/useLocation";
@@ -108,4 +109,28 @@ export function useRecalculation<T>(opts: {
   }, [offRoute, enabled, position, trigger]);
 
   return { state, recalculate: () => void trigger(true), available: !!fetch };
+}
+
+/**
+ * N01: fires onArrive(sid) once per stop occurrence after STOP_ARRIVAL_FIXES consecutive qualifying fixes
+ * (fresh, accurate, on-route, within ARRIVE_M — see shared/journey.ts). legRemainingM is measured on the route
+ * being driven. Returns `retry` so a caller whose arrival command failed can let the next fixes try again.
+ */
+export function useStopArrival(stop: Stop | null, view: NavView | null, position: Position | null, legRemainingM: number | null, onArrive: (sid: string) => void) {
+  const count = useRef(0);
+  const fired = useRef<string | null>(null);
+  const live = useRef(onArrive);
+  live.current = onArrive;
+  const sid = stop?.sid ?? null;
+  useEffect(() => { count.current = 0; }, [sid]);
+  useEffect(() => {
+    if (!stop || !view || !position || fired.current === stop.sid) return;
+    count.current = stopArrivalStep(count.current, {
+      status: view.status, accuracyM: position.accuracy, fixAgeMs: Date.now() - position.capturedAt, legRemainingM, distToStopM: distanceM(position, stop),
+    });
+    if (count.current >= STOP_ARRIVAL_FIXES) { fired.current = stop.sid; live.current(stop.sid); }
+    // one evaluation per fix
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [position]);
+  return useCallback(() => { fired.current = null; count.current = 0; }, []);
 }

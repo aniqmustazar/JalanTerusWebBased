@@ -37,13 +37,13 @@
           ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'"
         },
         "participants": {
-          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'",
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)",
           "$uid": {
             ".read": "auth != null && auth.uid === $uid"
           }
         },
         "verifiedMembers": {
-          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'",
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)",
           "$uid": {
             ".read": "auth != null && auth.uid === $uid"
           }
@@ -55,9 +55,9 @@
           }
         },
         "presence": {
-          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'",
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)",
           "$uid": {
-            ".write": "auth != null && auth.uid === $uid && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && root.child('rooms').child($roomId).child('meta').child('status').val() === 'active'",
+            ".write": "auth != null && auth.uid === $uid && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && root.child('rooms').child($roomId).child('meta').child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)",
             ".validate": "newData.hasChildren(['state', 'lastChanged'])",
             "state": { ".validate": "newData.val() === 'connected' || newData.val() === 'disconnected'" },
             "lastChanged": { ".validate": "newData.val() === now" },
@@ -65,9 +65,9 @@
           }
         },
         "locations": {
-          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'",
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)",
           "$uid": {
-            ".write": "auth != null && auth.uid === $uid && (!newData.exists() || (root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && root.child('rooms').child($roomId).child('meta').child('status').val() === 'active'))",
+            ".write": "auth != null && auth.uid === $uid && (!newData.exists() || (root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && root.child('rooms').child($roomId).child('meta').child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)))",
             ".validate": "newData.hasChildren(['lat', 'lng', 'accuracy', 'ageMs', 'ts'])",
             "lat": { ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90" },
             "lng": { ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180" },
@@ -79,26 +79,26 @@
           }
         },
         "route": {
-          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'"
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)"
         },
         "proposals": {
-          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'"
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)"
         },
         "rounds": {
-          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'",
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)",
           ".indexOn": ["openedAt"]
         },
         "sos": {
-          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'"
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)"
         },
         "sosResponses": {
-          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'"
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)"
         },
         "voice": {
-          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'"
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)"
         },
         "walkie": {
-          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active'",
+          ".read": "auth != null && root.child('rooms').child($roomId).child('participants').child(auth.uid).child('status').val() === 'active' && (!root.child('rooms').child($roomId).child('meta').child('expiresAt').exists() || root.child('rooms').child($roomId).child('meta').child('expiresAt').val() > now)",
           ".indexOn": ["createdAt", "expiresAt"]
         }
       }

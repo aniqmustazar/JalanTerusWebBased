@@ -3,7 +3,7 @@
 // Host status grants nothing here: every action acts on the caller's own Spotify account.
 import { onCall } from "firebase-functions/v2/https";
 import { z } from "zod";
-import { callableOpts, db, now } from "../core/admin";
+import { callableOpts, db, EMULATOR, now } from "../core/admin";
 import { fail, logSafe, wrapUnexpected } from "../core/errors";
 import { requireAuth } from "../core/guards";
 import { rateLimit } from "../core/rateLimit";
@@ -33,6 +33,7 @@ const Input = z.discriminatedUnion("action", [
 interface Stored { refreshToken: string; accessToken: string; expiresAt: number; scope: string; connectedAt: number }
 
 async function tokenRequest(params: Record<string, string>) {
+  if (EMULATOR) fail("PROVIDER_UNAVAILABLE", { provider: "spotify", emulator: true }); // local emulator: no Spotify calls
   let res: Response;
   try {
     res = await fetch(TOKEN_URL, {
@@ -64,6 +65,7 @@ async function accessToken(uid: string): Promise<string> {
 }
 
 async function api(uid: string, path: string, init: RequestInit = {}): Promise<unknown> {
+  if (EMULATOR) fail("PROVIDER_UNAVAILABLE", { provider: "spotify", emulator: true });
   const token = await accessToken(uid);
   let res: Response;
   try {

@@ -1,6 +1,7 @@
 import { onCall } from "firebase-functions/v2/https";
 import { z } from "zod";
 import { VOTE_DEFAULT_SEC } from "../../../../shared/constants";
+import { newStopId } from "../../../../shared/journey";
 import { validateDuration } from "../../../../shared/rules";
 import type { Participant, Place, Proposal, RoomMeta, Round, RouteChange, SharedRoute, Vote } from "../../../../shared/types";
 import { callableOpts, db, now, ROUTES_KEY } from "../core/admin";
@@ -17,7 +18,8 @@ import { resolvePlace } from "../providers/google";
 const Input = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("startVote"), roomId: Id, change: ChangeInput,
-    mode: z.enum(["timed", "free"]).default("timed"), durationSec: z.number().int().default(VOTE_DEFAULT_SEC),
+    // C05: every new round is timed (Free Control removed). Rounds already stored as "free" still finish normally.
+    mode: z.literal("timed").default("timed"), durationSec: z.number().int().default(VOTE_DEFAULT_SEC),
   }),
   z.object({ action: z.literal("castVote"), roomId: Id, roundId: Id, choice: z.enum(["accept", "reject"]) }),
   z.object({ action: z.literal("endVote"), roomId: Id, roundId: Id }),
@@ -57,7 +59,7 @@ export const voting = onCall({ ...callableOpts, secrets: [ROUTES_KEY] }, async (
           await rateLimit("placeLookup", uid);
           const place: Place = await resolvePlace(input.change.placeId);
           change = input.change.type === "addStop"
-            ? { type: "addStop", place, ...(input.change.stopIndex !== undefined ? { stopIndex: input.change.stopIndex } : {}) }
+            ? { type: "addStop", place: { ...place, sid: newStopId() }, ...(input.change.stopIndex !== undefined ? { stopIndex: input.change.stopIndex } : {}) }
             : { type: "setDestination", place };
         }
 
@@ -138,7 +140,8 @@ export const voting = onCall({ ...callableOpts, secrets: [ROUTES_KEY] }, async (
         await requireHost(input.roomId, uid);
         const r = await getRound(input.roomId, input.roundId);
         if (r.status !== "open") fail("ROUND_CLOSED");
-        if (r.mode !== "free") fail("INVALID_MODE"); // VOTE-06: only Free Control closes early
+        // C05: the host may end ANY open round early. It closes voting and counts the valid votes as at the deadline
+        // (majority / tie -> awaiting host); it never forces an approval.
         await finalizeRound(input.roomId, input.roundId, true);
         const after = await reconcileRound(input.roomId, input.roundId);
         return { status: after?.status ?? null };

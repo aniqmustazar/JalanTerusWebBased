@@ -48,7 +48,7 @@ Abbreviations: cmd = callable `name.action`; FN = `firebase/functions/src`; R = 
 | VOTE-02 | Freeze eligible voters | Preserved | Src | Tally shows eligible count | startVote snapshot (verified ∧ active) | eligibleVoters | `voting.ts` | AT-07, AT-08 | — |
 | VOTE-03 | Departure keeps vote; first vote final | Preserved | Src | "Your vote … recorded" | `castVote` transaction, `VOTE_FINAL` | votes/{uid} | `voting.ts` | AT-08, AT-34 | — |
 | VOTE-04 | Late joiners excluded | Preserved | Src | "You joined after this vote opened" | `NOT_ELIGIBLE` | — | `VotingPanel` | AT-09 | — |
-| VOTE-05 | Finite deadline, 30 s default, 15–120, voice + buttons | Web-adapted | Src | Duration chips + "Say duration or mode" | `validateDuration` | expiresAt | `voiceCommands.ts` | AT-10 | Speech API browser-dependent |
+| VOTE-05 | Finite deadline, 30 s default, 15–120, voice + buttons | Web-adapted (6 Dec 2026: voice removed, timed only) | Src | −/+ duration stepper (15/30/60/90/120) | `validateDuration` | expiresAt | `VotingPanel.tsx` | AT-10 | — |
 | VOTE-06 | Free Control; host DONE VOTE / End Voting | Web-adapted | Src | Host button + "Say DONE VOTE" | `voting.endVote` (free only) | — | `VotingPanel` | AT-10, AT-11 | Speech API browser-dependent |
 | VOTE-07 | Accept > Reject approves etc. | Preserved | Src | Tally + outcome | `tallyVotes` | tally | `shared/rules.ts` (+tests) | AT-07 | — |
 | VOTE-08 | Tie → host approve/keep | Preserved | Src | Host decision buttons + countdown | `voting.resolveInconclusive` | hostDecision | `voting.ts` | AT-12 | — |

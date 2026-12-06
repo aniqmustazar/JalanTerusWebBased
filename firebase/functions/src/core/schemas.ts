@@ -4,6 +4,9 @@ import { fail } from "./errors";
 
 // RTDB push IDs / our generated IDs: URL-safe, bounded length, no path characters.
 export const Id = z.string().regex(/^[A-Za-z0-9_-]{6,64}$/);
+/** Stop occurrence id (shared/journey.ts); legacy fallback ids are "<placeId>#<index>". */
+export const Sid = z.string().min(1).max(320).regex(/^[A-Za-z0-9_#-]+$/);
+export const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const PlaceId = z.string().min(5).max(300).regex(/^[A-Za-z0-9_-]+$/);
 
 export const FixSchema = z.object({

@@ -79,3 +79,13 @@ Authority order used: owner's latest instructions (master prompt) → PRD v1.1 �
 ## 6. Credential finding in the source collection
 
 - `JalanTerus_Copilot\local.properties` contains what looks like a real **Google Maps API key** (type only; value not copied). Recommendation: if that folder was ever shared or committed, rotate/delete the key in Google Cloud Console → APIs & Services → Credentials, and do not reuse it. No values were copied into this project.
+
+## 7. 6 Dec 2026 round
+
+- **Expiry cleanup uses the existing 5-minute maintenance sweep**, not a new per-room Cloud Task: no new queue or IAM. Logical expiry is exact (guards + Rules); physical deletion lags by up to ~5 minutes.
+- **Legacy rooms** (no `expiresAt`) keep the inactivity policy and show "Expiry not set (existing room)". Legacy `userRooms` rows have no `isHost`, so Delete appears only for rooms created after this release.
+- **One leg at a time**: navigation routes only to the selected target; stops are occurrences (`sid`) so the same place can appear twice and a completed stop cannot come back.
+- **Convoy stop completion is personal** (sessionStorage per tab), straight-line within 30 m on two good fixes; the shared route is never changed by arrival.
+- **Voice commands for voting removed** (tap-only timed votes). Supersedes the VOTE-05 voice part.
+- **Walkie sheet stays mounted (hidden)** for the whole room visit so incoming clips keep playing when the sheet is closed.
+- **Local emulator mode** (6 Dec 2026): opt-in launchers only (`npm run emulators`, `npm run dev:emulators`). Fakes for Google Places/Routes and refusals for push/Spotify are compiled into the backend but active only when `FUNCTIONS_EMULATOR=true`, which the Firebase CLI never sets in production; a non-`demo-*` project aborts the emulator. Browser Google Maps stays off by default in this mode; `--browser-maps` is an explicit opt-in.

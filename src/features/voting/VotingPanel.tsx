@@ -1,182 +1,201 @@
 "use client";
+// C05 voting sheet: propose -> active vote -> result, sliding horizontally between steps. Tap-only (no speech).
+// Hosts can propose and vote like everyone, and can End Voting early on any open round. The server decides deadlines,
+// tallies and route versions; this UI only shows them.
 import { limitToLast, orderByChild, query, ref } from "firebase/database";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { VOTE_DEFAULT_SEC, VOTE_DURATION_CHOICES } from "@shared/constants";
 import { REASONS, isReason } from "@shared/errors";
-import { describeChange, tallyVotes, validateDuration } from "@shared/rules";
+import { describeChange, tallyVotes } from "@shared/rules";
 import type { Place, Round, SharedRoute } from "@shared/types";
-import { Button, Card, ErrorNotice, Notice, Pill, Segmented, useCommand } from "@/components/ui";
+import { Sheet } from "@/components/MapShell";
+import { Button, ErrorNotice, Notice, Segmented, useCommand } from "@/components/ui";
 import { useRtdbValue, valueOf } from "@/hooks/useRtdb";
 import { db } from "@/lib/firebase/client";
 import { votingCmd, type ChangeInput } from "@/lib/repositories/commands";
 import type { Position } from "@/features/locations/useLocation";
 import { PlaceSearch } from "@/features/navigation/PlaceSearch";
-import { listenOnce, parseVoiceCommand, speechSupported } from "./voiceCommands";
 
 const latestRoundQuery = (p: string) => query(ref(db(), p), orderByChild("openedAt"), limitToLast(1));
 
-export function VotingPanel({ roomId, uid, isHost, route, activeRoundId, serverNow, position }: {
-  roomId: string; uid: string; isHost: boolean; route: SharedRoute | null; activeRoundId: string | null | undefined; serverNow: number; position: Position | null;
-}) {
+/** The newest round (one bounded subscription per room screen). */
+export function useLatestRound(roomId: string) {
   const latest = valueOf(useRtdbValue<Record<string, Round>>(`rooms/${roomId}/rounds`, latestRoundQuery));
   const entry = latest ? Object.entries(latest)[0] : undefined;
-  const [roundId, round] = entry ?? [null, null];
-  const isActive = !!round && roundId === activeRoundId && (round.status === "open" || round.status === "awaitingHost" || round.applyStatus === "applying");
+  return entry ? { roundId: entry[0], round: entry[1] } : null;
+}
 
+/** Still in play: voting, waiting for the host's tie decision, or applying an approved change. */
+export const roundInPlay = (r: Round) => r.status === "open" || r.status === "awaitingHost" || (r.status === "approved" && r.applyStatus !== "applied" && r.applyStatus !== "applyFailed");
+
+export type VoteStep = "propose" | "active" | "result";
+
+export function VoteSheet({ step, setStep, back, roomId, uid, isHost, route, latest, activeRoundId, serverNow, position, onClose }: {
+  step: VoteStep; setStep: (s: VoteStep, back?: boolean) => void; back?: boolean;
+  roomId: string; uid: string; isHost: boolean; route: SharedRoute | null; latest: ReturnType<typeof useLatestRound>;
+  activeRoundId: string | null | undefined; serverNow: number; position: Position | null; onClose: () => void;
+}) {
+  const busy = !!activeRoundId;
+  if (step === "propose") {
+    return (
+      <Sheet title="Propose a change" step="propose" back={back} onClose={onClose}>
+        {!route ? <Notice tone="info" title="Voting starts after the host sets the first route" />
+          : busy ? (
+            <div className="flex flex-col gap-3">
+              <Notice tone="wait" title="A vote is in progress">New proposals open after the current round finishes.</Notice>
+              <Button variant="outline" onClick={() => setStep("active")}>See the current vote</Button>
+            </div>
+          ) : <ProposeForm roomId={roomId} route={route} position={position} onOpened={() => setStep("active")} />}
+      </Sheet>
+    );
+  }
+  const r = latest;
   return (
-    <div className="flex flex-col gap-4">
-      {round && roundId ? <RoundCard roomId={roomId} roundId={roundId} round={round} uid={uid} isHost={isHost} serverNow={serverNow} route={route} /> : null}
-      {!route ? <Notice tone="info" title="Voting starts after the host sets the first route" /> :
-        isActive || activeRoundId ? <Notice tone="wait" title="A vote is in progress">New proposals open after the current round finishes.</Notice> :
-        <ProposeForm roomId={roomId} route={route} position={position} />}
+    <Sheet title={step === "result" ? "Vote result" : "Vote"} step={step} back={back} onClose={onClose}
+      onBack={!r || !roundInPlay(r.round) ? () => setStep("propose", true) : undefined}>
+      {!r ? <Notice tone="info" title="No vote yet" /> : step === "result" && r.round.status !== "open" && r.round.status !== "awaitingHost"
+        ? <RoundResult roomId={roomId} roundId={r.roundId} round={r.round} isHost={isHost} route={route} />
+        : <ActiveRound roomId={roomId} roundId={r.roundId} round={r.round} uid={uid} isHost={isHost} serverNow={serverNow} route={route} />}
+    </Sheet>
+  );
+}
+
+/** Accessible up/down number picker over the supported durations only (server enforces 15–120 s too). */
+function DurationPicker({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const i = VOTE_DURATION_CHOICES.indexOf(value as (typeof VOTE_DURATION_CHOICES)[number]);
+  const step = (d: number) => { const j = Math.min(VOTE_DURATION_CHOICES.length - 1, Math.max(0, i + d)); onChange(VOTE_DURATION_CHOICES[j]); };
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span id="dur-l" className="font-semibold">Duration</span>
+      <div role="spinbutton" tabIndex={0} aria-labelledby="dur-l" aria-valuenow={value} aria-valuemin={VOTE_DURATION_CHOICES[0]}
+        aria-valuemax={VOTE_DURATION_CHOICES[VOTE_DURATION_CHOICES.length - 1]} aria-valuetext={`${value} seconds`}
+        onKeyDown={(e) => { if (e.key === "ArrowUp") { e.preventDefault(); step(1); } if (e.key === "ArrowDown") { e.preventDefault(); step(-1); } }}
+        className="flex items-center gap-1 rounded-button bg-canvas p-1">
+        <button type="button" tabIndex={-1} aria-hidden className="press size-11 rounded-full bg-surface text-xl font-bold text-primary shadow-sm disabled:opacity-40" disabled={i <= 0} onClick={() => step(-1)}>−</button>
+        <span className="w-16 text-center text-title font-bold tabular-nums">{value}s</span>
+        <button type="button" tabIndex={-1} aria-hidden className="press size-11 rounded-full bg-surface text-xl font-bold text-primary shadow-sm disabled:opacity-40" disabled={i >= VOTE_DURATION_CHOICES.length - 1} onClick={() => step(1)}>+</button>
+      </div>
     </div>
   );
 }
 
-function ProposeForm({ roomId, route, position }: { roomId: string; route: SharedRoute; position: Position | null }) {
+function ProposeForm({ roomId, route, position, onOpened }: { roomId: string; route: SharedRoute; position: Position | null; onOpened: () => void }) {
   const [type, setType] = useState<"setDestination" | "addStop" | "removeStop">("addStop");
   const [place, setPlace] = useState<Place | null>(null);
   const [stopIndex, setStopIndex] = useState(0);
-  const [mode, setMode] = useState<"timed" | "free">("timed");
   const [duration, setDuration] = useState<number>(VOTE_DEFAULT_SEC);
-  const [voiceMsg, setVoiceMsg] = useState<string | null>(null);
-  const [listening, setListening] = useState(false);
-  const abortRef = useRef<() => void>(() => undefined);
   const cmd = useCommand();
-  useEffect(() => () => abortRef.current(), []);
 
-  function submit() {
+  async function submit() {
     let change: ChangeInput;
     if (type === "removeStop") change = { type, stopIndex };
     else if (place) change = type === "addStop" ? { type: "addStop", placeId: place.placeId } : { type: "setDestination", placeId: place.placeId };
     else return;
-    void cmd.run(() => votingCmd.start(roomId, change, mode, duration)).then((r) => { if (r) setPlace(null); });
-  }
-
-  function voice() {
-    setVoiceMsg(null);
-    setListening(true);
-    abortRef.current = listenOnce((text) => {
-      const c = parseVoiceCommand(text);
-      if (c.kind === "duration") {
-        if (validateDuration(c.seconds)) { setDuration(c.seconds); setVoiceMsg(`Heard "${text}" → duration ${c.seconds} s`); }
-        else setVoiceMsg(`Heard "${text}" → ${c.seconds} s is outside 15–120 s. Not changed.`);
-      } else if (c.kind === "mode") { setMode(c.mode); setVoiceMsg(`Heard "${text}" → ${c.mode === "free" ? "Free Control" : "Timed"}`); }
-      else setVoiceMsg(`Heard "${text}" — not a duration or mode command. Nothing changed.`);
-    }, (m) => setVoiceMsg(m), () => setListening(false));
+    const r = await cmd.run(() => votingCmd.start(roomId, change, duration));
+    if (r) { setPlace(null); onOpened(); }
   }
 
   return (
-    <Card aria-labelledby="prop-h">
-      <h2 id="prop-h" className="text-heading font-bold">Propose a change</h2>
-      <p className="mb-3 text-sm text-secondary">Your proposal counts as your Accept vote. The route only changes if the vote approves it.</p>
-      <div className="flex flex-col gap-3">
-        <Segmented legend="Change" value={type} onChange={setType} options={[
-          { value: "addStop", label: "Add a stop" }, { value: "setDestination", label: "New destination" },
-          ...(route.stops.length ? [{ value: "removeStop" as const, label: "Remove a stop" }] : []),
-        ]} />
-        {type === "removeStop" ? (
-          <Segmented legend="Stop to remove" value={String(stopIndex)} onChange={(v) => setStopIndex(Number(v))}
-            options={route.stops.map((s, i) => ({ value: String(i), label: s.name }))} />
-        ) : (
-          <>
-            <PlaceSearch label={type === "addStop" ? "Stop to add" : "New destination"} near={position} onSelect={setPlace} />
-            {place ? <p>Selected: <strong>{place.name}</strong></p> : null}
-          </>
-        )}
-        <Segmented legend="Voting mode" value={mode} onChange={setMode} options={[{ value: "timed", label: "Timed" }, { value: "free", label: "Free Control (host can end early)" }]} />
-        <Segmented legend="Duration" value={String(duration)} onChange={(v) => setDuration(Number(v))}
-          options={VOTE_DURATION_CHOICES.map((s) => ({ value: String(s), label: `${s} s` }))} />
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" onClick={voice} busy={listening} disabled={!speechSupported()}>Say duration or mode</Button>
-          {!speechSupported() ? <span className="text-sm text-secondary">Voice commands are not supported in this browser — use the buttons.</span> :
-            <span className="text-xs text-secondary">Listens once after you tap. Your browser&apos;s speech service may process the audio.</span>}
-        </div>
-        {voiceMsg ? <p role="status" className="text-sm">{voiceMsg}</p> : null}
-        <Button size="lg" busy={cmd.busy} disabled={type !== "removeStop" && !place} onClick={submit}>Open vote ({duration} s)</Button>
-        {cmd.error ? <ErrorNotice error={cmd.error} /> : null}
-      </div>
-    </Card>
+    <div className="flex flex-col gap-3">
+      <Segmented legend="Change" value={type} onChange={setType} options={[
+        { value: "addStop", label: "Add stop" }, { value: "setDestination", label: "Destination" },
+        ...(route.stops.length ? [{ value: "removeStop" as const, label: "Remove stop" }] : []),
+      ]} />
+      {type === "removeStop" ? (
+        <Segmented legend="Stop to remove" value={String(stopIndex)} onChange={(v) => setStopIndex(Number(v))}
+          options={route.stops.map((s, i) => ({ value: String(i), label: s.name }))} />
+      ) : (
+        <>
+          <PlaceSearch label={type === "addStop" ? "Stop to add" : "New destination"} near={position} onSelect={setPlace} />
+          {place ? <p>Selected: <strong>{place.name}</strong></p> : null}
+        </>
+      )}
+      <DurationPicker value={duration} onChange={setDuration} />
+      <Button size="lg" busy={cmd.busy} disabled={type !== "removeStop" && !place} onClick={() => void submit()}>Open vote ({duration} s)</Button>
+      {cmd.error ? <ErrorNotice error={cmd.error} /> : null}
+    </div>
   );
 }
 
-function RoundCard({ roomId, roundId, round, uid, isHost, serverNow, route }: {
+function Counts({ round }: { round: Round }) {
+  const t = tallyVotes(round.eligibleVoters ?? {}, round.votes);
+  const tally = round.tally ?? { accept: t.accept, reject: t.reject, eligible: t.eligible };
+  return (
+    <div aria-live="polite">
+      <div className="grid grid-cols-2 gap-2">
+        <p className="rounded-small bg-pale-teal p-3 text-center text-primary"><span className="block text-display font-bold">{tally.accept}</span><span className="font-semibold">✓ Accept</span></p>
+        <p className="rounded-small bg-pale-danger p-3 text-center text-danger"><span className="block text-display font-bold">{tally.reject}</span><span className="font-semibold">✕ Reject</span></p>
+      </div>
+      <p className="mt-1.5 text-center text-sm font-normal text-secondary">{Math.max(0, tally.eligible - tally.accept - tally.reject)} not voted ({tally.eligible} eligible)</p>
+    </div>
+  );
+}
+
+function ActiveRound({ roomId, roundId, round, uid, isHost, serverNow, route }: {
   roomId: string; roundId: string; round: Round; uid: string; isHost: boolean; serverNow: number; route: SharedRoute | null;
 }) {
   const cmd = useCommand();
-  const [voiceMsg, setVoiceMsg] = useState<string | null>(null);
-  const t = tallyVotes(round.eligibleVoters ?? {}, round.votes);
-  const tally = round.tally ?? { accept: t.accept, reject: t.reject, eligible: t.eligible };
   const myVote = round.votes?.[uid]?.choice;
   const eligible = !!round.eligibleVoters?.[uid];
   const left = Math.max(0, Math.ceil((round.expiresAt - serverNow) / 1000));
   const hostLeft = Math.max(0, Math.ceil(((round.awaitingHostExpiresAt ?? 0) - serverNow) / 1000));
-  const title = describeChange(round.change, route?.stops ?? []);
-  const outcomeText: Record<Round["status"], string> = {
-    open: "Voting open", approved: "Approved", rejected: "Rejected — the current route stays", awaitingHost: "Inconclusive — waiting for the host", kept: "Kept — the current route stays",
-  };
-
-  function doneVoteByVoice() {
-    listenOnce((text) => {
-      const c = parseVoiceCommand(text);
-      if (c.kind === "doneVote") { setVoiceMsg(`Heard "${text}" → ending the vote`); void cmd.run(() => votingCmd.end(roomId, roundId)); }
-      else setVoiceMsg(`Heard "${text}" — not DONE VOTE. Nothing changed.`);
-    }, setVoiceMsg, () => undefined);
-  }
-
   return (
-    <Card aria-labelledby={`round-${roundId}`} className={round.status === "open" ? "border-2 border-primary" : ""}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {round.status === "open" ? <Pill symbol="⏱">{round.mode === "free" ? "Free Control" : "Timed vote"} · {left}s left</Pill>
-          : round.status === "awaitingHost" ? <Pill tone="amber" symbol="!">Inconclusive · {hostLeft}s for host</Pill>
-          : <Pill tone={round.status === "approved" ? "teal" : "neutral"} symbol={round.status === "approved" ? "✓" : "–"}>{outcomeText[round.status]}</Pill>}
-        <span className="text-sm text-secondary">Proposed by {round.proposerName}</span>
-      </div>
-      <h2 id={`round-${roundId}`} className="mt-2 text-title font-bold">{title}?</h2>
-      <p className="mt-2 rounded-small bg-pale-teal p-3" aria-live="polite">
-        <strong>{tally.accept}</strong> Accept · <strong>{tally.reject}</strong> Reject · {Math.max(0, tally.eligible - tally.accept - tally.reject)} not voted ({tally.eligible} eligible)
-      </p>
-
+    <div className="flex flex-col gap-3">
+      <p className="text-sm text-secondary">Proposed by {round.proposerName}{round.status === "open" ? <> · <strong className="tabular-nums text-ink">{left}s left</strong></> : null}</p>
+      <h3 className="text-title font-bold">{describeChange(round.change, route?.stops ?? [])}?</h3>
+      <Counts round={round} />
       {round.status === "open" ? (
         eligible ? (
           myVote ? <Notice tone="success" title={`Your vote: ${myVote === "accept" ? "Accept" : "Reject"}, recorded`}>Your first vote is final.</Notice> : (
-            <div className="mt-3 grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <Button size="driver" busy={cmd.busy} onClick={() => cmd.run(() => votingCmd.cast(roomId, roundId, "accept"))}>Accept</Button>
               <Button size="driver" variant="outline" busy={cmd.busy} onClick={() => cmd.run(() => votingCmd.cast(roomId, roundId, "reject"))}>Reject</Button>
             </div>
           )
         ) : <Notice tone="info" title="You joined after this vote opened">You can vote in the next round.</Notice>
       ) : null}
-      {round.status === "open" ? <p className="mt-2 text-xs text-secondary">Most valid votes wins. Not voting counts for neither side. The server deadline decides; this countdown is a display.</p> : null}
-
-      {round.status === "open" && round.mode === "free" && isHost ? (
-        <div className="mt-3 flex flex-col gap-2">
-          <Button size="lg" variant="secondary" busy={cmd.busy} onClick={() => cmd.run(() => votingCmd.end(roomId, roundId))}>End Voting (DONE VOTE)</Button>
-          {speechSupported() ? <Button variant="outline" onClick={doneVoteByVoice}>Say “DONE VOTE”</Button> : <p className="text-sm text-secondary">Voice DONE VOTE is not supported in this browser — use the button.</p>}
-          {voiceMsg ? <p role="status" className="text-sm">{voiceMsg}</p> : null}
-        </div>
+      {round.status === "open" && isHost ? (
+        <Button size="lg" variant="secondary" busy={cmd.busy} onClick={() => cmd.run(() => votingCmd.end(roomId, roundId))}>End Voting</Button>
       ) : null}
-
+      {round.status === "open" ? <p className="text-xs text-secondary">Most valid votes wins; a tie goes to the host. The server deadline decides — this countdown is a display.{isHost ? " Ending early counts the votes so far; it never forces approval." : ""}</p> : null}
       {round.status === "awaitingHost" && isHost ? (
-        <div className="mt-3 grid gap-2 sm:grid-cols-2">
-          <Button size="driver" busy={cmd.busy} onClick={() => cmd.run(() => votingCmd.resolve(roomId, roundId, "approve"))}>Approve change</Button>
-          <Button size="driver" variant="outline" busy={cmd.busy} onClick={() => cmd.run(() => votingCmd.resolve(roomId, roundId, "keep"))}>Keep current route</Button>
-        </div>
-      ) : round.status === "awaitingHost" ? <Notice tone="wait" title="Waiting for the host">If the host does not decide within 2 minutes, the current route is kept.</Notice> : null}
-
-      {round.status === "approved" ? (
-        round.applyStatus === "applied" ? <Notice tone="success" title={`Route updated to version ${round.appliedRouteVersion}`} />
-        : round.applyStatus === "applyFailed" ? (
-          <div className="mt-3 flex flex-col gap-2">
-            <Notice tone="error" title="Approved, but the new route is not applied">
-              The previous route stays active. Reason: {isReason(round.applyError) ? REASONS[round.applyError].message : "route calculation failed"}
-              {round.applyObsolete ? " This approval is obsolete because the route changed." : " The server retries automatically."}
-            </Notice>
-            {isHost && !round.applyObsolete ? <Button size="lg" busy={cmd.busy} onClick={() => cmd.run(() => votingCmd.retryApply(roomId, roundId))}>Retry applying (no new vote)</Button> : null}
+        <div className="flex flex-col gap-2">
+          <Notice tone="wait" title={`Tie — your decision (${hostLeft}s)`}>If you do not decide, the current route is kept.</Notice>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Button size="lg" busy={cmd.busy} onClick={() => cmd.run(() => votingCmd.resolve(roomId, roundId, "approve"))}>Approve change</Button>
+            <Button size="lg" variant="outline" busy={cmd.busy} onClick={() => cmd.run(() => votingCmd.resolve(roomId, roundId, "keep"))}>Keep current route</Button>
           </div>
-        ) : <Notice tone="wait" title="Applying the approved change…">The current route stays until the new one is published.</Notice>
-      ) : null}
-      {cmd.error ? <div className="mt-3"><ErrorNotice error={cmd.error} /></div> : null}
-    </Card>
+        </div>
+      ) : round.status === "awaitingHost" ? <Notice tone="wait" title={`Tie — waiting for the host (${hostLeft}s)`}>If the host does not decide within 2 minutes, the current route is kept.</Notice> : null}
+      {round.status === "approved" ? <Notice tone="wait" title="Approved — applying the change…">The current route stays until the new one is published.</Notice> : null}
+      {cmd.error ? <ErrorNotice error={cmd.error} /> : null}
+    </div>
+  );
+}
+
+function RoundResult({ roomId, roundId, round, isHost, route }: { roomId: string; roundId: string; round: Round; isHost: boolean; route: SharedRoute | null }) {
+  const cmd = useCommand();
+  return (
+    <div className="flex flex-col gap-3">
+      <h3 className="text-heading font-bold">{describeChange(round.change, route?.stops ?? [])}</h3>
+      <Counts round={round} />
+      <div aria-live="polite">
+        {round.status === "approved" && round.applyStatus === "applied" && round.appliedRouteVersion
+          ? <p className="text-center text-title font-bold text-primary">Now route version {round.appliedRouteVersion}</p>
+          : round.status === "approved" && round.applyStatus === "applyFailed" ? (
+            <div className="flex flex-col gap-2">
+              <Notice tone="error" title="Approved, but the new route is not applied">
+                The previous route stays active. Reason: {isReason(round.applyError) ? REASONS[round.applyError].message : "route calculation failed"}
+                {round.applyObsolete ? " This approval is obsolete because the route changed." : " The server retries automatically."}
+              </Notice>
+              {isHost && !round.applyObsolete ? <Button size="lg" busy={cmd.busy} onClick={() => cmd.run(() => votingCmd.retryApply(roomId, roundId))}>Retry applying (no new vote)</Button> : null}
+            </div>
+          )
+          : round.status === "approved" ? <Notice tone="wait" title="Approved — applying the change…">The current route stays until the new one is published.</Notice>
+          : round.status === "rejected" ? <p className="text-center font-semibold">Rejected — the current route stays.</p>
+          : <p className="text-center font-semibold">Kept — the current route stays.</p>}
+      </div>
+      {cmd.error ? <ErrorNotice error={cmd.error} /> : null}
+    </div>
   );
 }

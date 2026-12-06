@@ -27,8 +27,9 @@ export const profileCmd = {
 };
 
 export const roomsCmd = {
-  create: (name: string, entryMode: EntryMode, fix: Fix, requestId: string) =>
-    call<{ roomId: string; code: string }>("rooms", { action: "createRoom", name, entryMode, fix, requestId }),
+  /** expiryDate: ISO "YYYY-MM-DD" = 00:00 MYT at its start (R02). */
+  create: (name: string, entryMode: EntryMode, fix: Fix, requestId: string, expiryDate: string) =>
+    call<{ roomId: string; code: string }>("rooms", { action: "createRoom", name, entryMode, fix, requestId, expiryDate }),
   updateSettings: (roomId: string, p: { entryMode?: EntryMode; fix?: Fix }) => call<{ ok: true }>("rooms", { action: "updateSettings", roomId, ...p }),
   getInvite: (roomId: string) => call<{ code: string; inviteToken: string | null }>("rooms", { action: "getInvite", roomId }),
   findNearby: (fix: Fix) => call<{ rooms: Array<{ roomId: string; name: string; code: string; hostDisplayName: string }> }>("rooms", { action: "findNearby", fix }),
@@ -40,6 +41,8 @@ export const roomsCmd = {
   leave: (roomId: string) => call<{ ok: true }>("rooms", { action: "leave", roomId }),
   rejoin: (roomId: string) => call<{ ok: true }>("rooms", { action: "rejoin", roomId }),
   end: (roomId: string) => call<{ ok: true }>("rooms", { action: "end", roomId }),
+  /** R01: permanent host-only purge (the backend checks the stored host, even after Leave or expiry). */
+  delete: (roomId: string) => call<{ ok: true }>("rooms", { action: "delete", roomId }),
 };
 
 export const routesCmd = {
@@ -50,8 +53,9 @@ export const routesCmd = {
 };
 
 export const votingCmd = {
-  start: (roomId: string, change: ChangeInput, mode: "timed" | "free", durationSec: number) =>
-    call<{ roundId: string; expiresAt: number }>("voting", { action: "startVote", roomId, change, mode, durationSec }),
+  /** C05: every new round is timed. */
+  start: (roomId: string, change: ChangeInput, durationSec: number) =>
+    call<{ roundId: string; expiresAt: number }>("voting", { action: "startVote", roomId, change, durationSec }),
   cast: (roomId: string, roundId: string, choice: "accept" | "reject") => call<{ ok: true }>("voting", { action: "castVote", roomId, roundId, choice }),
   end: (roomId: string, roundId: string) => call<{ status: string | null }>("voting", { action: "endVote", roomId, roundId }),
   resolve: (roomId: string, roundId: string, decision: "approve" | "keep") => call<{ status: string | null }>("voting", { action: "resolveInconclusive", roomId, roundId, decision }),
@@ -64,8 +68,13 @@ export const copilotCmd = {
   getToken: (sessionId: string) => call<{ joinToken: string | null; tokenVersion: number }>("copilot", { action: "getToken", sessionId }),
   join: (sessionId: string, joinToken: string) => call<{ sessionId: string }>("copilot", { action: "join", sessionId, joinToken }),
   /** baseVersion = the session route version this plan is based on (0 = none); a newer route rejects it (ROUTE_CHANGED). */
-  setRoute: (sessionId: string, origin: LatLng, destinationPlaceId: string, stopPlaceIds: string[], travelMode: TravelMode, baseVersion: number) =>
-    call<{ version: number }>("copilot", { action: "setRoute", sessionId, origin, destinationPlaceId, stopPlaceIds, travelMode, baseVersion }),
+  /** stopIds/target (N03) keep stop occurrences and the selected leg across reroute and handoff. */
+  setRoute: (sessionId: string, origin: LatLng, destinationPlaceId: string, stopPlaceIds: string[], travelMode: TravelMode, baseVersion: number, stopIds?: string[], target?: string | null) =>
+    call<{ version: number }>("copilot", { action: "setRoute", sessionId, origin, destinationPlaceId, stopPlaceIds, travelMode, baseVersion, ...(stopIds ? { stopIds } : {}), ...(target !== undefined ? { target } : {}) }),
+  /** N03: driver or current passenger picks the leg target (null = destination). */
+  selectTarget: (sessionId: string, target: string | null, baseVersion: number) => call<{ version: number }>("copilot", { action: "selectTarget", sessionId, target, baseVersion }),
+  /** N01: driver-only, reports arrival at the ACTIVE target stop. */
+  arrive: (sessionId: string, sid: string, origin: LatLng, baseVersion: number) => call<{ version: number }>("copilot", { action: "arrive", sessionId, sid, origin, baseVersion }),
   /** Driver or current passenger changes the route directly (no approval); planned from the driver's position. */
   edit: (sessionId: string, change: ChangeInput, baseVersion: number) => call<{ version: number }>("copilot", { action: "edit", sessionId, change, baseVersion }),
   leave: (sessionId: string) => call<{ ok: true }>("copilot", { action: "leave", sessionId }),

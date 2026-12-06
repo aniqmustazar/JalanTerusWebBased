@@ -10,6 +10,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
+    "emulators": "npm run build && firebase emulators:start --only auth,database,functions,storage --project demo-jalanterus",
     "test:emulator": "firebase emulators:exec --only database,storage,auth --project demo-jalanterus \"vitest run test/database.rules.test.ts test/storage.rules.test.ts test/commands.emulator.test.ts test/maintenance.emulator.test.ts test/copilot.emulator.test.ts\""
   },
   "dependencies": {

@@ -38,7 +38,20 @@ export function MapsProvider({ children }: { children: ReactNode }) {
   return <APIProvider apiKey={publicEnv.mapsApiKey} libraries={["places", "marker"]} region="MY" language="en">{children}</APIProvider>;
 }
 
-export function MapView({ markers, polyline, personalPolyline, center, className = "h-[45vh] md:h-full", nav, children }: {
+/** Wide screens keep Google's zoom buttons; phones use pinch/double-tap so controls never collide with the rails. */
+function useWide() {
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const m = window.matchMedia("(min-width: 768px)");
+    const on = () => setWide(m.matches);
+    on();
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return wide;
+}
+
+export function MapView({ markers, polyline, personalPolyline, center, className = "h-[45vh] md:h-full", nav, immersive, children }: {
   markers: MapMarker[];
   /** Shared (convoy) route. */
   polyline?: string | null;
@@ -47,13 +60,17 @@ export function MapView({ markers, polyline, personalPolyline, center, className
   center?: LatLng | null;
   className?: string;
   nav?: MapNav | null;
+  /** Full-bleed map inside MapShell: no rounded frame, Google's default buttons off (our rails replace them). */
+  immersive?: boolean;
   /** Overlays drawn on top of the map (absolute-positioned by the caller). */
   children?: ReactNode;
 }) {
   const [mapHeading, setMapHeading] = useState(0);
+  const wide = useWide();
+  const frame = immersive ? "h-full" : `rounded-card border border-outline ${className}`;
   if (!publicEnv.mapsApiKey) {
     return (
-      <div className={`relative flex flex-col justify-center gap-3 rounded-card border border-outline bg-[#E8EFE8] p-4 ${className}`}>
+      <div className={`relative flex flex-col justify-center gap-3 bg-[#E8EFE8] p-4 ${frame}`}>
         <Notice tone="wait" title="Map unavailable: NEXT_PUBLIC_GOOGLE_MAPS_API_KEY is not set">
           Routes, votes, SOS and member lists still work. See docs/setup/03-GOOGLE-MAPS-AND-KEY-RESTRICTIONS.md.
         </Notice>
@@ -62,10 +79,10 @@ export function MapView({ markers, polyline, personalPolyline, center, className
     );
   }
   return (
-    <div className={`relative overflow-hidden rounded-card border border-outline ${className}`}>
+    <div className={`relative overflow-hidden ${frame}`}>
       <div className="absolute inset-0" role="region" aria-label="Map. Positions, the route and the next manoeuvre are also given as text on this page.">
         <Map mapId={publicEnv.mapsMapId} renderingType="VECTOR" defaultCenter={center ?? DEFAULT_CENTER} defaultZoom={center ? 15 : 11}
-          gestureHandling="greedy" disableDefaultUI={!!nav} clickableIcons={false}>
+          gestureHandling="greedy" disableDefaultUI={!!nav || immersive} zoomControl={immersive ? wide : undefined} clickableIcons={false}>
           {markers.map((m) => (
             <AdvancedMarker key={m.id} position={m.position} title={m.label} zIndex={m.kind === "me" ? 1000 : undefined}>
               <MarkerPin kind={m.kind} label={m.label} rotation={m.kind === "me" && m.heading != null ? m.heading - mapHeading : null} />

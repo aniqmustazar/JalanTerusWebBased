@@ -41,7 +41,9 @@
     "src/**/*.tsx",
     "shared/**/*.ts",
     ".next/types/**/*.ts",
-    ".next/dev/types/**/*.ts"
+    ".next/dev/types/**/*.ts",
+    ".next-emulator/types/**/*.ts",
+    ".next-emulator/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

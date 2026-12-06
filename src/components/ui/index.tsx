@@ -24,7 +24,7 @@ export function Button({ variant = "primary", size = "md", busy, className = "",
       {...rest}
       disabled={disabled || busy}
       aria-busy={busy || undefined}
-      className={`inline-flex items-center justify-center gap-2 rounded-button border-2 px-5 py-2 font-semibold transition-colors disabled:cursor-not-allowed disabled:border-outline disabled:bg-outline disabled:text-secondary ${h} ${VARIANT[variant]} ${className}`}
+      className={`press inline-flex items-center justify-center gap-2 rounded-button border-2 px-5 py-2 font-semibold disabled:cursor-not-allowed disabled:border-outline disabled:bg-outline disabled:text-secondary ${h} ${VARIANT[variant]} ${className}`}
     >
       {busy ? <span aria-hidden className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : null}
       {children}
@@ -33,7 +33,7 @@ export function Button({ variant = "primary", size = "md", busy, className = "",
 }
 
 export function Card({ children, className = "", as: As = "section", ...rest }: { children: ReactNode; className?: string; as?: "section" | "div" | "article"; "aria-labelledby"?: string; "aria-label"?: string }) {
-  return <As {...rest} className={`rounded-card border border-outline bg-surface p-4 ${className}`}>{children}</As>;
+  return <As {...rest} className={`rounded-card border border-outline bg-surface p-4 shadow-[0_1px_2px_rgb(20_46_43/0.05)] ${className}`}>{children}</As>;
 }
 
 type Tone = "teal" | "amber" | "red" | "neutral";
@@ -97,7 +97,7 @@ export function Field({ label, hint, error, ...rest }: InputHTMLAttributes<HTMLI
         aria-describedby={hint || error ? `${id}-d` : undefined}
         aria-invalid={error ? true : undefined}
         {...rest}
-        className="min-h-12 rounded-small border border-secondary bg-surface px-3 text-base"
+        className="min-h-12 rounded-small border border-secondary/60 bg-surface px-3 text-base transition-colors focus:border-primary aria-[invalid=true]:border-danger"
       />
       {hint || error ? <p id={`${id}-d`} className={`text-sm ${error ? "text-danger" : "text-secondary"}`}>{error ?? hint}</p> : null}
     </div>
@@ -120,7 +120,7 @@ export function Dialog({ open, onClose, title, children, tone }: { open: boolean
       aria-labelledby={titleId}
       onClose={onClose}
       onCancel={(e) => { e.preventDefault(); onClose(); }}
-      className={`m-auto w-[min(92vw,30rem)] rounded-card border-2 p-0 ${tone === "danger" ? "border-danger" : "border-outline"}`}
+      className={`m-auto w-[min(92vw,30rem)] animate-fade-in rounded-sheet border-2 p-0 shadow-2xl ${tone === "danger" ? "border-danger" : "border-outline"}`}
     >
       {open ? (
         <div className="flex flex-col gap-4 p-5">
@@ -156,9 +156,9 @@ export function Segmented<T extends string>({ legend, value, options, onChange }
   return (
     <fieldset className="flex flex-col gap-1">
       <legend className="mb-1 font-semibold">{legend}</legend>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-1 rounded-button bg-[#E6EEEA] p-1">
         {options.map((o) => (
-          <label key={o.value} className={`inline-flex min-h-12 cursor-pointer items-center rounded-button border-2 px-4 font-semibold has-[input:focus-visible]:outline-3 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-primary ${value === o.value ? "border-primary bg-primary text-on-primary" : "border-outline bg-surface text-ink"}`}>
+          <label key={o.value} className={`press inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center rounded-[12px] px-3 text-center font-semibold has-[input:focus-visible]:outline-3 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-primary ${value === o.value ? "bg-primary text-on-primary shadow-sm" : "text-ink"}`}>
             <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} className="sr-only" />
             {value === o.value ? <span aria-hidden className="mr-1">✓</span> : null}
             {o.label}

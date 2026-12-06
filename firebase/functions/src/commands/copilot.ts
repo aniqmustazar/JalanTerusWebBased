@@ -2,14 +2,15 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { onCall } from "firebase-functions/v2/https";
 import { z } from "zod";
 import { MAX_STOPS, ROUTE_ORIGIN_MAX_AGE_MS } from "../../../../shared/constants";
-import { applyRouteChange, hostFixAgeMs } from "../../../../shared/rules";
-import type { CopilotMeta, CopilotRoute, LatLng, MemberLocation, Place, RouteChange, RouteGeometry, TravelMode } from "../../../../shared/types";
+import { addStopTo, completeStop, firstTarget, newStopId, normalizeTarget, removeStopFrom, targetStop, withIds, type Leg, type Stop } from "../../../../shared/journey";
+import { hostFixAgeMs } from "../../../../shared/rules";
+import type { CopilotMeta, CopilotRoute, LatLng, MemberLocation, Place, RouteGeometry, TravelMode } from "../../../../shared/types";
 import { callableOpts, db, now, ROUTES_KEY } from "../core/admin";
 import { fail, logSafe, wrapUnexpected } from "../core/errors";
 import { getCopilotMeta, requireUser } from "../core/guards";
 import { rateLimit } from "../core/rateLimit";
 import { readStoredRoute } from "../core/routeStore";
-import { ChangeInput, Id, LatLngSchema, parse, PlaceId, TravelModeSchema } from "../core/schemas";
+import { ChangeInput, Id, LatLngSchema, parse, PlaceId, Sid, TravelModeSchema } from "../core/schemas";
 import { computeRoute, resolvePlace } from "../providers/google";
 
 const JoinToken = z.string().regex(/^[A-Za-z0-9_-]{32,64}$/);
@@ -23,7 +24,13 @@ const Input = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("setRoute"), sessionId: Id, origin: LatLngSchema, destinationPlaceId: PlaceId,
     stopPlaceIds: z.array(PlaceId).max(MAX_STOPS).default([]), travelMode: TravelModeSchema, baseVersion: BaseVersion,
+    // N03: occurrence ids parallel to stopPlaceIds (kept across reroute/handoff) and the leg target (null = destination).
+    stopIds: z.array(Sid).max(MAX_STOPS).optional(), target: Sid.nullable().optional(),
   }),
+  // N03: driver or current passenger picks which remaining stop (or the destination) the driver is guided to.
+  z.object({ action: z.literal("selectTarget"), sessionId: Id, target: Sid.nullable(), baseVersion: BaseVersion }),
+  // N01/N02: only the DRIVER's device reports arrival at the active target stop (passenger GPS never completes a stop).
+  z.object({ action: z.literal("arrive"), sessionId: Id, sid: Sid, origin: LatLngSchema, baseVersion: BaseVersion }),
   // Owner decision (5 Dec 2026): the current passenger (or the driver) changes destination/stops directly — no driver approval.
   z.object({ action: z.literal("edit"), sessionId: Id, change: ChangeInput, baseVersion: BaseVersion }),
   z.object({ action: z.literal("leave"), sessionId: Id }),
@@ -57,7 +64,22 @@ function canEdit(meta: CopilotMeta, uid: string) {
  * against the committed state, so a passenger removed during the provider call, an ended session or a newer
  * route always wins over this (older) calculation.
  */
-async function commitRoute(sessionId: string, uid: string, baseVersion: number, next: RouteGeometry & { destination: Place; stops: Place[]; travelMode: TravelMode }): Promise<number> {
+type Next = RouteGeometry & { destination: Place; stops: Stop[]; travelMode: TravelMode; target: string | null };
+
+/** One-leg geometry: origin -> target stop, or the destination. Bypassed stops are never routed through. */
+function planLeg(origin: LatLng, destination: Place, leg: Leg, travelMode: TravelMode): Promise<RouteGeometry> {
+  const to = targetStop(leg) ?? destination;
+  return computeRoute(origin, { placeId: to.placeId }, [], travelMode);
+}
+
+async function driverOrigin(sessionId: string): Promise<LatLng> {
+  // Plan from the DRIVER's position (never the passenger's or the journey's old origin); same freshness rule as convoy route origins.
+  const fix = (await db().ref(`copilotSessions/${sessionId}/driverFix`).get()).val() as MemberLocation | null;
+  if (!fix || hostFixAgeMs(fix, now()) > ROUTE_ORIGIN_MAX_AGE_MS) fail("DRIVER_LOCATION_UNAVAILABLE");
+  return { lat: fix.lat, lng: fix.lng };
+}
+
+async function commitRoute(sessionId: string, uid: string, baseVersion: number, next: Next): Promise<number> {
   let outcome = "missing" as "ok" | "missing" | "ended" | "denied" | "stale";
   await db().ref(`copilotSessions/${sessionId}`).transaction((s: SessionNode | null) => {
     if (s === null) { outcome = "missing"; return null; } // null also forces a retry with the real value
@@ -153,44 +175,70 @@ export const copilot = onCall({ ...callableOpts, secrets: [ROUTES_KEY] }, async 
       case "setRoute": {
         const meta = await getCopilotMeta(sessionId);
         requireDriver(meta, uid);
-        const [destination, ...stops] = await Promise.all([input.destinationPlaceId, ...input.stopPlaceIds].map(resolvePlace));
-        const geometry = await computeRoute(input.origin, { placeId: destination.placeId }, stops.map((s) => ({ placeId: s.placeId })), input.travelMode);
+        const [destination, ...places] = await Promise.all([input.destinationPlaceId, ...input.stopPlaceIds].map(resolvePlace));
+        const stops: Stop[] = places.map((p, i) => ({ ...p, sid: input.stopIds?.[i] ?? newStopId() }));
+        const leg: Leg = { stops, target: input.target === undefined ? firstTarget(stops) : input.target };
+        leg.target = normalizeTarget(leg);
+        const geometry = await planLeg(input.origin, destination, leg, input.travelMode);
         // baseVersion: a reroute/plan based on an older route never overwrites a passenger change made meanwhile.
-        return { version: await commitRoute(sessionId, uid, input.baseVersion, { ...geometry, destination, stops, travelMode: input.travelMode }) };
+        return { version: await commitRoute(sessionId, uid, input.baseVersion, { ...geometry, destination, ...leg, travelMode: input.travelMode }) };
+      }
+
+      case "selectTarget": {
+        const meta = await getCopilotMeta(sessionId);
+        if (meta.status === "ended") fail("SESSION_ENDED");
+        if (!canEdit(meta, uid)) fail("NOT_COPILOT");
+        const current = await readStoredRoute<CopilotRoute>(`copilotSessions/${sessionId}/route`);
+        if (!current) fail("ROUTE_NOT_SET");
+        if (current.version !== input.baseVersion) fail("ROUTE_CHANGED");
+        const leg: Leg = { stops: withIds(current.stops), target: input.target };
+        if (input.target !== null && !targetStop(leg)) fail("INVALID_CHANGE");
+        const geometry = await planLeg(await driverOrigin(sessionId), current.destination, leg, current.travelMode);
+        return { version: await commitRoute(sessionId, uid, input.baseVersion, { ...geometry, destination: current.destination, ...leg, travelMode: current.travelMode }) };
+      }
+
+      case "arrive": {
+        const meta = await getCopilotMeta(sessionId);
+        requireDriver(meta, uid);
+        const current = await readStoredRoute<CopilotRoute>(`copilotSessions/${sessionId}/route`);
+        if (!current) fail("ROUTE_NOT_SET");
+        if (current.version !== input.baseVersion) fail("ROUTE_CHANGED");
+        const was: Leg = { stops: withIds(current.stops), target: current.target ?? null };
+        // Only the active target can be reached; anything else (stale screen, bypassed stop) is refused.
+        if (normalizeTarget(was) !== input.sid) fail("ROUTE_CHANGED");
+        const leg = completeStop(was, input.sid);
+        const geometry = await planLeg(input.origin, current.destination, leg, current.travelMode);
+        const version = await commitRoute(sessionId, uid, input.baseVersion, { ...geometry, destination: current.destination, ...leg, travelMode: current.travelMode });
+        logSafe("copilot_stop_reached", { sessionId, version });
+        return { version };
       }
 
       case "edit": {
         const meta = await getCopilotMeta(sessionId);
         if (meta.status === "ended") fail("SESSION_ENDED");
         if (!canEdit(meta, uid)) fail("NOT_COPILOT");
-        const [current, fixSnap] = await Promise.all([
-          readStoredRoute<CopilotRoute>(`copilotSessions/${sessionId}/route`),
-          db().ref(`copilotSessions/${sessionId}/driverFix`).get(),
-        ]);
+        const current = await readStoredRoute<CopilotRoute>(`copilotSessions/${sessionId}/route`);
         if ((current?.version ?? 0) !== input.baseVersion) fail("ROUTE_CHANGED"); // stop indexes refer to that version
-        // Plan from the DRIVER's position (never the passenger's or the journey's old origin); same freshness rule as convoy route origins.
-        const fix = fixSnap.val() as MemberLocation | null;
-        if (!fix || hostFixAgeMs(fix, now()) > ROUTE_ORIGIN_MAX_AGE_MS) fail("DRIVER_LOCATION_UNAVAILABLE");
-        let change: RouteChange;
-        if (input.change.type === "removeStop") {
-          change = { type: "removeStop", stopIndex: input.change.stopIndex };
+        const origin = await driverOrigin(sessionId);
+        let leg: Leg = { stops: withIds(current?.stops ?? []), target: current?.target ?? null };
+        leg.target = current ? normalizeTarget(leg) : null;
+        let destination: Place | null = current?.destination ?? null;
+        const change = input.change;
+        if (change.type === "removeStop") {
+          const victim = leg.stops[change.stopIndex];
+          if (!victim) fail("INVALID_CHANGE");
+          leg = removeStopFrom(leg, victim.sid);
         } else {
-          if (input.change.type === "addStop" && !current) fail("ROUTE_NOT_SET");
-          const place = await resolvePlace(input.change.placeId);
-          change = input.change.type === "addStop" ? { type: "addStop", place, stopIndex: input.change.stopIndex } : { type: "setDestination", place };
+          if (change.type === "addStop" && !current) fail("ROUTE_NOT_SET");
+          if (change.type === "addStop" && leg.stops.length >= MAX_STOPS) fail("INVALID_CHANGE");
+          const place = await resolvePlace(change.placeId);
+          if (change.type === "addStop") leg = addStopTo(leg, { ...place, sid: newStopId() }, change.stopIndex);
+          else destination = place;
         }
-        let destination: Place, stops: Place[];
-        if (current) {
-          const next = applyRouteChange(current, change);
-          if (!next.ok) fail(next.reason);
-          ({ destination, stops } = next.value);
-        } else if (change.type === "setDestination" && change.place) {
-          destination = change.place; stops = [];
-        } else fail("ROUTE_NOT_SET");
+        if (!destination) fail("ROUTE_NOT_SET");
         const travelMode = current?.travelMode ?? "DRIVE";
-        const origin: LatLng = { lat: fix.lat, lng: fix.lng };
-        const geometry = await computeRoute(origin, { placeId: destination.placeId }, stops.map((x) => ({ placeId: x.placeId })), travelMode);
-        const version = await commitRoute(sessionId, uid, input.baseVersion, { ...geometry, destination, stops, travelMode });
+        const geometry = await planLeg(origin, destination, leg, travelMode);
+        const version = await commitRoute(sessionId, uid, input.baseVersion, { ...geometry, destination, ...leg, travelMode });
         logSafe("copilot_route_edit", { sessionId, by: meta.driverUid === uid ? "driver" : "copilot", change: change.type, version });
         return { version };
       }

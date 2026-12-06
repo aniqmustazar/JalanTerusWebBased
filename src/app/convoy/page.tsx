@@ -4,7 +4,11 @@ import { useRef, useState, type FormEvent } from "react";
 import { MAX_ACCURACY_M, MAX_JOIN_DISTANCE_M } from "@shared/constants";
 import { normalizeRoomCode } from "@shared/rules";
 import type { EntryMode } from "@shared/types";
+import { addDays, formatExpiry, MAX_EXPIRY_DAYS, mytDateOf, validateExpiryDate } from "@shared/expiry";
 import { ENTRY_HELP, ENTRY_OPTIONS } from "@/features/rooms/entry";
+import { useAuth } from "@/features/auth/AuthProvider";
+import { RejoinRooms } from "@/features/rooms/RejoinRooms";
+import { useServerTimeOffset } from "@/hooks/useRtdb";
 import { AppShell } from "@/components/AppShell";
 import { Button, Card, EmptyState, ErrorNotice, Field, Notice, Segmented } from "@/components/ui";
 import { RequireAuth } from "@/features/auth/RequireAuth";
@@ -24,8 +28,14 @@ function LocatingStatus({ phase, sending, onCancel }: { phase: LocatedPhase; sen
   );
 }
 
+/** R02: Create Room offers only these two; "Link access disabled" stays in the host's in-room settings. */
+const CREATE_ENTRY = ENTRY_OPTIONS.filter((o) => o.value !== "linkDisabled");
+
 function Convoy() {
   const router = useRouter();
+  const { user } = useAuth();
+  const offset = useServerTimeOffset();
+  const [expiry, setExpiry] = useState("");
   const [tab, setTab] = useState<"join" | "create">("join");
   const [name, setName] = useState("");
   const [entry, setEntry] = useState<EntryMode>("approvalRequired");
@@ -38,7 +48,8 @@ function Convoy() {
 
   async function doCreate() {
     // requestId stays the same across retries, so a retry after an uncertain response returns the same room.
-    const r = await create.run((fix) => roomsCmd.create(name.trim(), entry, fix, requestId.current));
+    if (!expiryOk) return;
+    const r = await create.run((fix) => roomsCmd.create(name.trim(), entry, fix, requestId.current, expiry));
     if (r) router.push(`/room/${r.roomId}`);
   }
 
@@ -49,6 +60,10 @@ function Convoy() {
     const r = await join.run((fix) => roomsCmd.requestJoin({ via: "code", code: c, fix }));
     if (r) router.push(`/room/${r.roomId}`);
   }
+
+  // The earliest valid choice is tomorrow (Malaysia date): today's midnight has already passed.
+  const today = mytDateOf(Date.now() + offset);
+  const expiryOk = !!expiry && validateExpiryDate(expiry, Date.now() + offset).ok;
 
   return (
     <AppShell title="Convoy" subtitle="Ride together with a shared route">
@@ -68,9 +83,13 @@ function Convoy() {
           <Card aria-label="Create room">
             <form onSubmit={(e) => { e.preventDefault(); void doCreate(); }} className="flex flex-col gap-4">
               <Field label="Room name" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} required />
-              <Segmented legend="Who can join?" value={entry} onChange={setEntry} options={ENTRY_OPTIONS} />
-              <p className="text-sm text-secondary">{ENTRY_HELP[entry]}</p>
-              <Button type="submit" size="lg" disabled={!name.trim() || create.busy} busy={create.busy}>Create room here</Button>
+              <Segmented legend="Who can join?" value={entry} onChange={setEntry} options={CREATE_ENTRY} />
+              <p className="-mt-2 text-sm text-secondary">{ENTRY_HELP[entry]}</p>
+              <Field label="Room expiry date" type="date" required value={expiry} min={addDays(today, 1)} max={addDays(today, MAX_EXPIRY_DAYS - 1)}
+                onChange={(e) => setExpiry(e.target.value)} error={expiry && !expiryOk ? "Choose a date from tomorrow up to one year ahead." : undefined}
+                hint="The room is deleted at the START of this day — 12:00 AM Malaysia time. It also ends earlier after 24 hours without activity." />
+              {expiryOk ? <p role="status" className="-mt-2 rounded-small bg-pale-teal px-3 py-2 font-semibold text-primary">Room expires {formatExpiry(expiry)}</p> : null}
+              <Button type="submit" size="lg" disabled={!name.trim() || !expiryOk || create.busy} busy={create.busy}>Create room here</Button>
               <LocatingStatus phase={create.phase} sending="Creating the room…" onCancel={create.cancel} />
               {create.error && !create.busy ? <ErrorNotice error={create.error} onRetry={() => void doCreate()} /> : null}
             </form>
@@ -110,6 +129,7 @@ function Convoy() {
                 ) : null}
               </div>
             </Card>
+            {user ? <RejoinRooms uid={user.uid} /> : null}
           </>
         )}
       </div>

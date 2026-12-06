@@ -133,3 +133,41 @@ Owner-requested fix round (`JalanTerus_beforeCombineFixp1.md`). Checks run with 
 1. Deploy the Phase C backend fixes, the performance pass and the Co-Pilot change: `firebase deploy --only database,functions` (from `firebase/`). The new indexes and the `driverFix` rule ship with the database rules.
 2. Restart the website (`npm run dev`, Node 22; any running copy is older and still uses the removed Co-Pilot approval calls) and run `docs/MANUAL-UI-TEST-GUIDE.md` §11–16 (laptop, then phones / two accounts on an HTTPS origin).
 3. Say **`DONE TEST`** when the manual checks are complete (phase D).
+
+---
+
+## 6 Dec 2026 — post-launch UI + lifecycle round (local only, not deployed)
+
+Scope: `Material JT Backup/Claude-Prompts/JalanTerus-UI-Upgrade-2026-12-06/PROMPT.md` (R01–R03, N01–N03, U01–U03, C01–C08, S01, P01–P03, D01, A01–A03) plus the Apple Design skill pass.
+
+New contracts (backend + Rules change; **deploy database and functions before the website**):
+- `rooms.createRoom` now **requires** `expiryDate` (ISO date = 00:00 MYT at its start). Old websites cannot create rooms after the backend deploy.
+- `rooms.delete` (host-only purge, works after Leave/expiry; tombstones the create request).
+- `voting.startVote` accepts only `mode: "timed"`; `endVote` works on any open round (host only). `INVALID_MODE` removed.
+- `copilot.selectTarget`, `copilot.arrive`; `setRoute` accepts `stopIds` + `target`. Stops carry `sid`; legacy stops get `${placeId}#${i}`.
+- Rules: live room collections are unreadable/unwritable once `meta/expiresAt` passes; meta and own participant stay readable.
+
+Validation this round (Node v26.14.0 locally — the project pins 22.x; no Node 22 available on this machine):
+
+| Check | Result |
+| --- | --- |
+| root `npm run typecheck` | PASS |
+| root `npm run test:shared` | PASS (58) |
+| root `npm run test:web` | PASS (42, incl. icon registry 17) |
+| root `npm run build` | PASS |
+| functions `typecheck` / `build` / `npm test` | PASS / PASS / PASS (68) |
+| functions `npm run test:emulator` | **NOT RUN** — Java is not installed and the Firebase CLI crashes on Node 26 (`SlowBuffer`). New emulator tests (R01, R02, C05, N01–N03) are written but unexecuted. |
+| Browser / phone UI checks | **NOT RUN** — see MANUAL-UI-TEST-GUIDE §17 |
+
+### 6 Dec 2026 (later) — local emulator mode and browser-test failures
+
+Owner browser test (local website → OLD deployed backend) showed GEO_TIMEOUT, leg selection INVALID_INPUT and End Voting UNKNOWN.
+
+Diagnosis (old backend code read via `git show HEAD:…`, new backend reproduced on the emulators with the website's exact payloads):
+- **Leg selection INVALID_INPUT** — the deployed `copilot` callable has no `selectTarget` action (schema rejects it). Against the new local backend: personalRoute (Solo legs), setRoute with stopIds/target, selectTarget to a stop and to the destination all PASS. No payload/schema defect in the new code.
+- **End Voting UNKNOWN** — the deployed `endVote` refuses timed rounds with `INVALID_MODE`, a reason the new client no longer knows. Against the new local backend: rider proposes a 120 s timed vote, host votes, host ends early → `approved`, `closedBy: host`, tally 2/0/2, applied as route v2; `mode: "free"` refused. Both resolve once the backend is deployed.
+- **GEO_TIMEOUT** — a device location failure (one-shot fix, high accuracy, 15 s), not a backend failure. Solo now titles it "Your location is not available — nothing was sent" instead of a routing/Co-Pilot failure. Accuracy limits unchanged.
+
+Defects fixed: emulator database namespace (must be `demo-jalanterus`, matching the Functions emulator and its Rules); unknown backend reasons now show as `BACKEND_VERSION` with the server reason instead of a bare UNKNOWN.
+
+Validation (Node v22.23.5, Java 21.0.9): web typecheck PASS · test:shared 58 PASS · test:web 43 PASS · build PASS · functions typecheck/build PASS · functions unit 70 PASS · test:emulator 48 PASS · live emulator repro script PASS (all steps) · `dev:emulators` served /login and /solo (HTTP 200). Browser click-through NOT RUN (owner).

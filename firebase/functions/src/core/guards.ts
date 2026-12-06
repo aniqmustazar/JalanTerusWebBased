@@ -1,5 +1,6 @@
 import type { CopilotMeta, Participant, Profile, RoomMeta } from "../../../../shared/types";
-import { db } from "./admin";
+import { isExpired } from "../../../../shared/expiry";
+import { db, now } from "./admin";
 import { fail } from "./errors";
 
 /** Identity comes only from the verified Firebase ID token — never from the payload. */
@@ -33,6 +34,8 @@ export async function getRoomMeta(roomId: string): Promise<RoomMeta> {
   if (!snap.exists()) fail("ROOM_NOT_FOUND");
   const meta = snap.val() as RoomMeta;
   if (meta.status !== "active") fail("ROOM_ENDED");
+  // R02: access ends at the stored deadline even if the cleanup worker has not run yet.
+  if (isExpired(meta, now())) fail("ROOM_EXPIRED");
   return meta;
 }
 
