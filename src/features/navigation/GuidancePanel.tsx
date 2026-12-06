@@ -84,6 +84,7 @@ export function GuidanceBanner({ session, destinationName, paused, targetIsStop 
           label={voice.state === "on" ? "Voice guidance on — tap to mute" : voice.state === "blocked" ? "Enable voice guidance" : "Voice guidance muted — tap to unmute"} />
       ) : null}
       </div>
+    </div>
   );
 }
 
