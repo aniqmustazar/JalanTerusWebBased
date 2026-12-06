@@ -31,15 +31,15 @@ const TABS: Array<{ href: string; label: string; icon: IconKey; match: (p: strin
 
 /**
  * I2-04 compact floating navigation (the one "Main" landmark at every width): icon-only destinations, the current one
- * expands into a labelled pill. `docked` = in the layout flow under a map screen so it never covers map controls,
- * sheets or Google attribution; otherwise it floats over normal pages (which reserve room with bottom padding).
+ * expands into a labelled pill. It floats over ordinary pages (which reserve room with bottom padding); immersive
+ * map screens (MapShell) and the room's post-leave receipt render no app navigation at all.
  * Navigating is never Leave/End: an active room keeps its state (see ActiveRoomChip).
  */
-export function FloatingNav({ docked }: { docked?: boolean }) {
+export function FloatingNav() {
   const path = usePathname() ?? "/";
   return (
-    <nav aria-label="Main" className={docked ? "z-20 shrink-0 bg-canvas px-2 pb-1.5 pt-1" : "pointer-events-none fixed inset-x-0 bottom-0 z-30 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"}>
-      <div className="pointer-events-auto">{docked ? null : <ActiveRoomChip />}</div>
+    <nav aria-label="Main" className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      <div className="pointer-events-auto"><ActiveRoomChip /></div>
       <ul className="pointer-events-auto mx-auto flex w-fit max-w-full items-center gap-0.5 rounded-full border border-outline bg-surface p-1 shadow-[var(--shadow-float)]">
         {TABS.map((t) => {
           const on = t.match(path);
