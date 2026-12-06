@@ -76,7 +76,7 @@ Safety: in this mode every Firebase value is a fixed `demo-jalanterus` constant 
 
 ## App navigation
 
-A compact floating bar at the bottom: **Home · Convoy · Solo · Co-Pilot · More**. Inactive tabs show only their icon; the current one expands into a labelled pill. On map screens the bar is docked under the map, so it never covers map buttons, sheets or Google's attribution. Opening another tab is **not** leaving: while you are still in a room, a small "In <room> · sharing location · Return" chip appears above the bar on other pages.
+A compact floating bar at the bottom: **Home · Convoy · Solo · Co-Pilot · More**. Inactive tabs show only their icon; the current one expands into a labelled pill. Map screens (Solo, Co-Pilot and an active Convoy room) have no app bar: the map runs to the bottom of the screen, and you leave through the screen's own Stop / End / Leave controls. The bar also stays hidden on the "You left this room" screen, which has its own Rejoin and Back to Home buttons. Opening another tab is **not** leaving: while you are still in a room, a small "In <room> · sharing location · Return" chip appears above the bar on other pages.
 
 ## Navigation, stops, arrival and voice
 

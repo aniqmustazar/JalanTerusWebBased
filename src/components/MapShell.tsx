@@ -3,11 +3,12 @@
 // bottom sheet that takes real layout space (the map shrinks once when it opens; it is never covered by an overlay).
 // Presentation only: no commands, subscriptions or GPS here.
 import { useEffect, useId, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { BrandMark, FloatingNav } from "./AppShell";
+import { BrandMark } from "./AppShell";
 
 /**
- * Full-viewport frame. I2-04: the compact app navigation is docked UNDER the map (real layout space, never over the
- * map's controls, attribution or the sheet). Safe areas come from body padding (globals.css).
+ * Full-viewport frame with NO global app navigation: the map runs from the header to the bottom safe boundary
+ * (owner fix 6 Dec 2026, supersedes the map-screen part of I2-04; ordinary pages keep FloatingNav). Exits stay in
+ * the screen's own controls (Stop / End / Leave / header). Safe areas come from body padding (globals.css), once.
  */
 export function MapShell({ header, children, sheet }: { header: ReactNode; children: ReactNode; sheet?: ReactNode }) {
   return (
@@ -15,7 +16,6 @@ export function MapShell({ header, children, sheet }: { header: ReactNode; child
       {header}
       <main id="main" className="relative min-h-0 flex-1">{children}</main>
       {sheet}
-      <FloatingNav docked />
     </div>
   );
 }

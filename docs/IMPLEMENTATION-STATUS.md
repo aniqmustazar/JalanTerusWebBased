@@ -2,6 +2,14 @@
 
 **Phases A–E completed by the owner** (first UI round committed as `c8391ca` and merged remotely per the owner). The original Phase C line is history.
 
+## Immersive map + smoothness fix (6 December 2026, frontend only) — local, NOT released
+
+- **Cause (confirmed in source):** `MapShell` rendered `<FloatingNav docked />` as its own layout row under every map, so Solo, Co-Pilot and Convoy maps lost a dock-height strip at the bottom. It is now removed (the `docked` variant was deleted). The room's post-leave receipt also hides the nav (`plain(…, false)`), because its own Rejoin / Back to Home buttons are the exits. Ordinary pages and setup screens keep the floating nav.
+- **Lag (confirmed in source, not measured):** `heading_changed` fires every frame of each 650 ms follow glide and of rotate gestures. Each event set React state and re-rendered `MapView` and every marker. The heading is now rounded to whole degrees, so React skips identical updates. Checked with no issue found: preview/overview `fitBounds` runs only on mode or route change (`path` is memoized), the follow glide cancels a stale rAF, sheet drag writes `style.transform` directly with no state per move, and the sheet keyframes animate transform only.
+- **Not changed:** when the Co-Pilot passenger has no route (after arrival, or no destination yet), the screen is still an `AppShell` page with the nav. It shows no map.
+- **Checks (Node v26.14.0 on this machine, not 22.23.5):** root `npm run typecheck` ✓, `npm run build` ✓, `vitest run src/features/navigation shared/copilot.test.ts` ✓ (3 files, 12 tests).
+- **NOT RUN:** browser/device layout checks for Solo and Co-Pilot (no isolated signed-in Maps fixture was set up), before/after frame traces, two-phone Co-Pilot. Convoy runtime/business-flow/phone validation: NOT RUN (owner excluded it this round); the shared layout and integration were reviewed in source only.
+
 ## UI Improve 2 (6 December 2026) — implemented locally, NOT released
 
 Branch: `ui-upgrade-2026-12-06` (local checkout; the remote PR was merged by the owner). Nothing was committed, pushed or deployed by Claude.
@@ -11,7 +19,7 @@ Branch: `ui-upgrade-2026-12-06` (local checkout; the remote PR was merged by the
 | I2-01 passenger guidance | Implemented | The passenger page rendered only the planned summary and had no access to driver progress (`driverFix` is deliberately unreadable). Added the driver-written `guide` node (Rules: driver write; driver and current passenger read) and reused the shared guidance code. |
 | I2-02 spoken guidance | Implemented | `voiceGuidance.ts`: one owner per guidance banner, distance bands, cancelled on route change, preview and unmount. |
 | I2-03 flat map | Implemented (code) + owner style option | Tilt fixed at 0 with tilt gestures off. Turning 3D buildings off at every zoom is a Map ID style setting. |
-| I2-04 floating nav | Implemented | Single "Main" landmark; docked under maps; chip for the active room. |
+| I2-04 floating nav | Implemented; map part superseded 6 Dec | Single "Main" landmark on ordinary pages; chip for the active room. Map screens have no app navigation (see below). |
 | I2-05 voting reliability | Implemented | **Cause:** `useLatestRound` subscribed before membership was active. The Rules denied it, RTDB cancelled the listener permanently, and the error was shown as "No vote yet" until reload (also after Leave → Rejoin). It now subscribes only while active and separates loading, error and none. The countdown shows "closing…" at 0 instead of live buttons. **Deadline:** `expiresAt = openedAt + durationSec × 1000` is unchanged and correct. The "≈100 s" report most likely matches either the 120 s tie window (Awaiting host) or a late Cloud Task with buttons still showing; this is not reproduced. |
 | I2-06 all-voted closure | Implemented | Closed inside the backend `finalizeRound` transaction on start, cast and reconcile (`closedBy: "allVoted"`). |
 | I2-07 live room audio | Implemented; **needs `VOICE_TURN` secret** | WebRTC mesh ≤ 6 peers, RTDB signalling (`rtc`), Cloudflare TURN. Clip backend kept for compatibility. |

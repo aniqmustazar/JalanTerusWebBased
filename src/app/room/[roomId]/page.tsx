@@ -275,13 +275,14 @@ function Room() {
   }, [v.locations, v.participants, v.sos, v.route, uid, doneStops.done, Math.floor(now / 5000)]);
 
   // ----- Non-active states -----
-  const plain = (title: string, body: React.ReactNode) => (
+  // `nav = false` for the post-leave receipt (UI Improve 1): its own Rejoin / Back to Home are the exits.
+  const plain = (title: string, body: React.ReactNode, nav = true) => (
     <>
-      <main id="main" className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-4 p-6 pb-32">
+      <main id="main" className={`mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-4 p-6 ${nav ? "pb-32" : ""}`}>
         <div className="flex items-center gap-2"><BrandMark size={32} /><h1 className="text-title font-bold">{title}</h1></div>
         {body}
       </main>
-      <FloatingNav />
+      {nav ? <FloatingNav /> : null}
     </>
   );
   if (gone) return plain("Room closed", <Spinner label="Going home…" />);
@@ -301,7 +302,7 @@ function Room() {
         <Link href="/" className="press inline-flex min-h-12 items-center justify-center rounded-button border border-outline font-semibold text-primary">Back to Home</Link>
         {cmd.error ? <ErrorNotice error={cmd.error} /> : null}
       </>
-    ));
+    ), false);
   }
   if (room.meta.status === "error") return plain("Room", <ErrorNotice error={room.meta.error} />);
   if (!v.meta) return plain("Room", <Spinner label="Loading room…" />);

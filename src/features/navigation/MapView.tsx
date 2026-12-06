@@ -145,7 +145,9 @@ function HeadingWatcher({ onHeading }: { onHeading: (h: number) => void }) {
   const map = useMap();
   useEffect(() => {
     if (!map) return;
-    const l = map.addListener("heading_changed", () => onHeading(map.getHeading() ?? 0));
+    // heading_changed fires every frame of a follow glide or rotate gesture; whole degrees let React skip the
+    // identical updates instead of re-rendering the map and every marker per frame.
+    const l = map.addListener("heading_changed", () => onHeading(Math.round(map.getHeading() ?? 0)));
     return () => l.remove();
   }, [map, onHeading]);
   return null;
