@@ -30,7 +30,6 @@ const productionEnv = {
     appId: clean(process.env.NEXT_PUBLIC_FIREBASE_APP_ID),
   },
   functionsRegion: region,
-  walkieMediaUrl: clean(process.env.NEXT_PUBLIC_WALKIE_MEDIA_URL),
   mapsApiKey: clean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY),
   // Google's documented development map ID works for Advanced Markers; set your own Map ID for production styling.
   mapsMapId: clean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID) || "DEMO_MAP_ID",
@@ -53,7 +52,6 @@ export const publicEnv: typeof productionEnv = useEmulators ? {
     appId: "demo-app",
   },
   functionsRegion: region,
-  walkieMediaUrl: `http://127.0.0.1:5001/${EMULATOR_PROJECT}/${region}/walkieMedia`,
   mapsApiKey: emulatorMaps ? productionEnv.mapsApiKey : "",
   vapidKey: "",
   appCheckSiteKey: "",
@@ -81,10 +79,4 @@ export function missingFirebaseConfig(): string[] {
 export function appOrigin(): string {
   if (publicEnv.appUrl) return publicEnv.appUrl.replace(/\/$/, "");
   return typeof window !== "undefined" ? window.location.origin : "";
-}
-
-export function walkieMediaUrl(): string {
-  if (publicEnv.walkieMediaUrl) return publicEnv.walkieMediaUrl;
-  const { projectId } = publicEnv.firebase;
-  return projectId ? `https://${publicEnv.functionsRegion}-${projectId}.cloudfunctions.net/walkieMedia` : "";
 }

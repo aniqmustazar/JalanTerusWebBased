@@ -7,7 +7,7 @@ Authority order used: owner's latest instructions (master prompt) → PRD v1.1 �
 | ID | Change | Where in code | Replaces |
 | --- | --- | --- | --- |
 | X-01 | **AI assistant excluded** (AI-01..09). No assistant pages/tabs, ILMU calls, AI speech, AI keys, AI jobs or storage. AI-specific parts of other flows removed (AI voice exception, AI proposal source, AI audio mute). | absent by design; `firebase/functions/src/index.ts` comment | PRD §6.6, AI parts of VOTE/VOICE/UX |
-| X-02 | **Walkie Talkie included, release-to-send**: hold to record · release to send. No live call/meeting/streaming. Join with sending muted. | `src/features/walkie-talkie/*`, `firebase/functions/src/commands/walkie.ts` | VOICE-01 "group call without push-to-talk"; LiveKit |
+| X-02 | ~~Superseded 6 Dec 2026 by I2-07 (live tap-to-talk, §8)~~ **Walkie Talkie included, release-to-send**: hold to record · release to send. No live call/meeting/streaming. Join with sending muted. | `src/features/walkie-talkie/*`, `firebase/functions/src/commands/walkie.ts` | VOICE-01 "group call without push-to-talk"; LiveKit |
 | X-03 | **Privacy exception for Walkie audio**: the PRD said "no voice recording". Release-to-send must capture temporary audio. Allowed only: capture while held + short-lived private delivery (default TTL 5 min). No archive, no history, no replay library, no public URLs. | `WALKIE_CLIP_TTL_MS`, `sweepWalkie`, `storage.rules` deny-all | PRD §9 retention line |
 | X-04 | **Spotify is personal**: each person connects their own account; host has no music authority; no shared/synced playback, no sample tracks, no audio relay. | `src/app/music/*`, `commands/spotify.ts` | MUSIC-01/02/04/06 host model |
 | X-05 | **Auth: Google + email/password + username** (ROOM-11 adapted). Email verification required for password accounts before room/Co-Pilot/SOS/voice commands; password reset; username onboarding for Google users; no second password forced. | `src/app/login`, `onboarding`, `commands/profile.ts`, `core/guards.ts` | ROOM-11 Google-only |
@@ -89,3 +89,21 @@ Authority order used: owner's latest instructions (master prompt) → PRD v1.1 �
 - **Voice commands for voting removed** (tap-only timed votes). Supersedes the VOTE-05 voice part.
 - **Walkie sheet stays mounted (hidden)** for the whole room visit so incoming clips keep playing when the sheet is closed.
 - **Local emulator mode** (6 Dec 2026): opt-in launchers only (`npm run emulators`, `npm run dev:emulators`). Fakes for Google Places/Routes and refusals for push/Spotify are compiled into the backend but active only when `FUNCTIONS_EMULATOR=true`, which the Firebase CLI never sets in production; a non-`demo-*` project aborts the emulator. Browser Google Maps stays off by default in this mode; `--browser-maps` is an explicit opt-in.
+
+## 8. UI Improve 2 (6 Dec 2026) — owner changes that supersede earlier rules
+
+| ID | Change | Where | Replaces |
+| --- | --- | --- | --- |
+| I2-07 | **Live room audio**: tap the floating Walkie Talkie button to unmute/mute *my* microphone; incoming audio plays automatically; no clip limit. Peer-to-peer WebRTC mesh (≤ 6 peers per phone), Firebase RTDB signalling only (`rooms/$r/rtc`), Cloudflare TURN through short-lived credentials (secret `VOICE_TURN`; `none` = STUN-only). Host moderation is enforced by the sender's client and by each receiver's playback; the host can never open a mic. | `useLiveAudio.ts`, `WalkiePanel.tsx`, `commands/walkie.ts` (`ice`), Rules `rtc` | X-02 / X-03 (clips). Clip backend kept for old clients. |
+| I2-10 | **No Stop-sharing control** in rooms: sharing stays requested while an active member, app-wide (`ActiveRoomProvider`), across app tabs. Leave/End/Delete/expiry/sign-out stop it. Browser permission and foreground limits still apply and are shown. | `features/rooms/ActiveRoom.tsx` | U02 explicit Stop |
+| I2-04 | **Floating app navigation on every screen**, docked under maps. | `AppShell.FloatingNav`, `MapShell` | hidden tab bar on immersive screens |
+| I2-06 | **All-voted closure**: a round closes as soon as every frozen eligible voter has one vote (`closedBy: "allVoted"`), inside the backend transaction; deadline and host End remain. Proposer-only 1/1 closes at creation. Ties still go to the host. | `voteEngine.finalizeRound`, `voting.ts`, `shared/rules.allVoted` | wait for deadline/host |
+| I2-11 | **Main-destination arrival clears the journey** (Solo planner; Co-Pilot route → `null` with `meta.arrived`, versions stay monotonic; Convoy: personal view only; personal routes end, SOS untouched). | `solo/page.tsx`, `copilot.ts` (`arrive` with `sid: null`), room page | arrival only for stops |
+| I2-01 | **Passenger sees the driver's guidance** from `copilotSessions/$s/guide` (driver-written, readable only by the driver and current passenger), same shared guidance code; stale/paused/other-version shows waiting. | `CopilotShared.useDriverGuide`, passenger page, Rules `guide` | planned summary only |
+| I2-02 | **Spoken guidance** with Web Speech synthesis, per-device mute, banded once-per-manoeuvre announcements, cancelled on route change. | `voiceGuidance.ts`, `GuidancePanel.tsx` | no voice guidance |
+| I2-03 | **Flat 2D map**: tilt 0 + tilt gestures off on the vector map; 3D buildings at every zoom are a Map ID style setting (owner). | `MapView.tsx` | 45° follow tilt |
+
+Known limits/shortcuts of this round:
+- The voice peer cap is enforced on each phone, not in Rules.
+- Convoy destination arrival is checked only after the member's own stops are done (or skipped by choosing the destination leg).
+- Co-Pilot final arrival keeps bypassed, unfinished stop occurrences (same `sid`) in `meta.arrived.stops`. They can be removed with no route (`edit removeStop`, no provider call), and they join the next journey as bypassed (target = destination). Adding a stop or selecting a leg needs a destination first.

@@ -50,6 +50,12 @@ export const WALKIE_MIN_BYTES = 512;
 export const WALKIE_TARGET_BITRATE = 32_000;
 export const WALKIE_CLIP_TTL_MS = 5 * 60_000;
 
+/**
+ * I2-07 live room audio: peer-to-peer WebRTC mesh, so each phone sends one stream per listener. Capped to keep
+ * upload/CPU sane on phones (ENGINEERING DEFAULT). Members beyond the cap keep every other room feature.
+ */
+export const VOICE_MAX_PEERS = 6;
+
 /** Co-Pilot: ended sessions are deleted after this (ENGINEERING DEFAULT). */
 export const COPILOT_ENDED_RETENTION_MS = 60 * 60_000;
 export const COPILOT_INACTIVE_MS = 24 * 60 * 60_000;
@@ -88,6 +94,7 @@ export const RATE_LIMITS = {
   walkieUpload: [20, 60_000],
   walkieDownload: [120, 60_000],
   copilot: [30, 60_000],
+  voiceIce: [20, 60_000],
   spotify: [60, 60_000],
 } as const satisfies Record<string, readonly [number, number]>;
 export type RateBucket = keyof typeof RATE_LIMITS;

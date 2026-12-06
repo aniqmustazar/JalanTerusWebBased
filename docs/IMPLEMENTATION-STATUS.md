@@ -1,6 +1,31 @@
 # Implementation status
 
-**Phase: C (bounded technical check) — automated checks passed 5 December 2026; owner manual testing pending.** Phase B configuration done by the owner for the enabled features. Phase D starts only when the owner says `DONE TEST`. See `CLAUDE.md` for the gate table.
+**Phases A–E completed by the owner** (first UI round committed as `c8391ca` and merged remotely per the owner). The original Phase C line is history.
+
+## UI Improve 2 (6 December 2026) — implemented locally, NOT released
+
+Branch: `ui-upgrade-2026-12-06` (local checkout; the remote PR was merged by the owner). Nothing was committed, pushed or deployed by Claude.
+
+| Req | State | Source-level cause / notes |
+| --- | --- | --- |
+| I2-01 passenger guidance | Implemented | The passenger page rendered only the planned summary and had no access to driver progress (`driverFix` is deliberately unreadable). Added the driver-written `guide` node (Rules: driver write; driver and current passenger read) and reused the shared guidance code. |
+| I2-02 spoken guidance | Implemented | `voiceGuidance.ts`: one owner per guidance banner, distance bands, cancelled on route change, preview and unmount. |
+| I2-03 flat map | Implemented (code) + owner style option | Tilt fixed at 0 with tilt gestures off. Turning 3D buildings off at every zoom is a Map ID style setting. |
+| I2-04 floating nav | Implemented | Single "Main" landmark; docked under maps; chip for the active room. |
+| I2-05 voting reliability | Implemented | **Cause:** `useLatestRound` subscribed before membership was active. The Rules denied it, RTDB cancelled the listener permanently, and the error was shown as "No vote yet" until reload (also after Leave → Rejoin). It now subscribes only while active and separates loading, error and none. The countdown shows "closing…" at 0 instead of live buttons. **Deadline:** `expiresAt = openedAt + durationSec × 1000` is unchanged and correct. The "≈100 s" report most likely matches either the 120 s tie window (Awaiting host) or a late Cloud Task with buttons still showing; this is not reproduced. |
+| I2-06 all-voted closure | Implemented | Closed inside the backend `finalizeRound` transaction on start, cast and reconcile (`closedBy: "allVoted"`). |
+| I2-07 live room audio | Implemented; **needs `VOICE_TURN` secret** | WebRTC mesh ≤ 6 peers, RTDB signalling (`rtc`), Cloudflare TURN. Clip backend kept for compatibility. |
+| I2-08 Back | Implemented | `BackButton` (48 px) in host settings and sheets. |
+| I2-09 invite copy | Implemented | **Cause:** the clipboard was written inside an effect after an awaited callable, so the user gesture was lost (Safari). The link is now prepared before the tap and copied inside the tap, with a `ClipboardItem` promise fallback; "Copied" only after success. |
+| I2-10 location intent | Implemented | Stop control removed; app-wide owner `ActiveRoomProvider`. |
+| I2-11 arrival | Implemented | Solo, Co-Pilot (`arrive` with `sid: null` → route cleared, `meta.arrived` keeps unfinished bypassed stops with their sids and the travel mode, monotonic versions; pre-release fix: those stops were previously dropped), Convoy personal view, personal and SOS routes. |
+| I2-12 phone fit | Partial (source only) | 48 px map controls on phones, compact header, capped sheet height, nav padding. No visual device check. |
+| I2-13 docs | Implemented | README, DECISIONS §8, setup 04, this file, CLAUDE.md, MANUAL-UI-TEST-GUIDE §17. |
+
+**Checks this round (Node 22.23.5):**
+- Run: backend `npm run typecheck` ✓ and `npm run build` ✓; `lib/` contains the new code.
+- **NOT RUN** (owner instruction): website typecheck and build, all unit, shared, emulator and Rules tests, browser/E2E, and real-phone GPS, microphone, TURN, speech and push.
+- Updated but not executed: `shared/rules.test.ts`, `src/features/navigation/voiceGuidance.test.ts`, and the vote test in `firebase/functions/test/commands.emulator.test.ts` (the old host-End test relied on waiting for the deadline).
 
 ## Navigation camera + guidance banner fix (5 December 2026, frontend only)
 

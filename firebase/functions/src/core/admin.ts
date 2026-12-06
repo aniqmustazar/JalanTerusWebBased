@@ -22,6 +22,8 @@ export const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === "true";
 setGlobalOptions({ region: REGION, maxInstances: 10 });
 
 export const ROUTES_KEY = defineSecret("GOOGLE_ROUTES_API_KEY");
+/** I2-07 live room audio relay: "<cloudflareTurnKeyId>:<apiToken>", or "none" for STUN-only (same-network voice). */
+export const VOICE_TURN = defineSecret("VOICE_TURN");
 
 export const db = () => getDatabase();
 export const now = () => Date.now();

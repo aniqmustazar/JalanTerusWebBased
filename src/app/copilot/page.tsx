@@ -10,7 +10,7 @@ import { ImmersiveHeader, MapOverlay, MapShell, Sheet } from "@/components/MapSh
 import { IconButton } from "@/components/icons/AppIcon";
 import { Button, Card, Dialog, ErrorNotice, Notice, Pill, Segmented, Spinner, useCommand } from "@/components/ui";
 import { RequireAuth } from "@/features/auth/RequireAuth";
-import { DRIVER_SESSION_KEY, stashCamera, stashSoloJourney, takeCamera, useCopilotSession, useDriverFixSharing } from "@/features/copilot/CopilotShared";
+import { DRIVER_SESSION_KEY, LeftoverStops, nextBase, stashCamera, stashSoloJourney, takeCamera, useCopilotSession, useDriverFixSharing, useDriverGuide } from "@/features/copilot/CopilotShared";
 import { CopilotDestinationSheet, CopilotStopsSheet, routeMarkers } from "@/features/copilot/CopilotSheets";
 import { useWatchPosition, type Position } from "@/features/locations/useLocation";
 import { GuidanceBanner, GuidanceCard, NoticeTravelMode, useNavSession } from "@/features/navigation/GuidancePanel";
@@ -24,6 +24,7 @@ import { toAppError, type AppError } from "@/lib/errors/appError";
 import { copilotCmd } from "@/lib/repositories/commands";
 
 const MODES = [{ value: "DRIVE" as const, label: "Car" }, { value: "TWO_WHEELER" as const, label: "Motorcycle" }];
+const DEST = "__destination";
 type SheetKind = "qr" | "dest" | "stops" | null;
 
 /** P02: passenger slot. Closes itself only when the backend reports an accepted passenger (status → occupied). */
@@ -91,10 +92,13 @@ function DriverNav({ sessionId, meta, route, position, paused, initialMode, onEn
   const tStop = targetStop({ stops, target: route.target ?? null });
   const legs = useLegSelection(async (t) => { await copilotCmd.selectTarget(sessionId, t, route.version); });
   const [arriveError, setArriveError] = useState<AppError | null>(null);
+  useDriverGuide(sessionId, position, route.version, nav.camera.mode !== "preview");
   // N02: only the DRIVER's own valid fixes complete a stop; the backend re-checks that it is the active target.
-  const retry = useStopArrival(tStop, nav.progress.view, position, tStop ? nav.progress.view?.remainingM ?? null : null, (sid) => {
+  // I2-11: the main destination is reached the same way (sid null) and clears the route on both screens.
+  const target = tStop ?? { ...route.destination, sid: DEST };
+  const retry = useStopArrival(target, nav.progress.view, position, nav.progress.view?.remainingM ?? null, (sid) => {
     setArriveError(null);
-    copilotCmd.arrive(sessionId, sid, { lat: position!.lat, lng: position!.lng }, route.version).catch((e) => {
+    copilotCmd.arrive(sessionId, sid === DEST ? null : sid, { lat: position!.lat, lng: position!.lng }, route.version).catch((e) => {
       const err = toAppError(e);
       if (err.code !== "ROUTE_CHANGED") { setArriveError(err); retry(); } // ROUTE_CHANGED: a newer route arrives via the subscription
     });
@@ -148,6 +152,11 @@ function Driver() {
   const route = valueOf(s.route);
   const fixError = useDriverFixSharing(meta && meta.status !== "ended" ? sessionId : null, position);
   const cmd = useCommand();
+  // I2-11: the next-destination planner starts in the arrived journey's travel mode (same as the passenger path).
+  // Keyed by the arrival time (unchanged when a leftover stop is removed), so the driver's own choice afterwards stays.
+  const arrivedAt = meta?.arrived?.at;
+  const arrivedMode = meta?.arrived?.travelMode;
+  useEffect(() => { if (arrivedAt !== undefined && arrivedMode) setMode(arrivedMode); }, [arrivedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     try { setSessionId(sessionStorage.getItem(DRIVER_SESSION_KEY)); } catch { /* ignore */ }
@@ -225,8 +234,9 @@ function Driver() {
         <MapView markers={position ? [{ id: "me", position, label: "You", kind: "me" as const }] : []} center={position} className="h-[32vh] md:h-[calc(100dvh-8rem)]" />
         <div className="flex flex-col gap-4">
           {s.route.status === "invalid" ? <Notice tone="error" title="The session route could not be read">Set the destination again below. Details: {s.route.problem}.</Notice> : null}
+          {meta.arrived ? <Notice tone="success" title={`Arrived at ${meta.arrived.name}`}>Choose your next destination below. The passenger can set one too.</Notice> : null}
           <Card aria-labelledby="dest-h">
-            <h2 id="dest-h" className="text-heading font-bold">Set destination</h2>
+            <h2 id="dest-h" className="text-heading font-bold">{meta.arrived ? "Choose destination" : "Set destination"}</h2>
             <p className="mb-3 text-sm text-secondary">Do this while safely stopped.</p>
             <div className="flex flex-col gap-3">
               <Segmented legend="Travel mode" value={mode} onChange={setMode} options={MODES} />
@@ -234,9 +244,14 @@ function Driver() {
               <PlaceSearch label="Destination" near={position} onSelect={setDestination} />
               {destination ? <p>Selected: <strong>{destination.name}</strong></p> : null}
               <Button size="lg" busy={cmd.busy} disabled={!destination || !origin || cmd.busy}
-                onClick={() => destination && origin && cmd.run(() => copilotCmd.setRoute(sessionId, origin, destination.placeId, [], mode, 0, [], null))}>Use this destination</Button>
+                onClick={() => destination && origin && cmd.run(() => {
+                  // Leftover bypassed stops keep their sids and stay bypassed (target null = straight to the new destination).
+                  const left = withIds(meta.arrived?.stops ?? []);
+                  return copilotCmd.setRoute(sessionId, origin, destination.placeId, left.map((x) => x.placeId), mode, nextBase(meta, null), left.map((x) => x.sid), null);
+                })}>Use this destination</Button>
             </div>
           </Card>
+          <LeftoverStops sessionId={sessionId} meta={meta} cmd={cmd} />
           <Card aria-labelledby="slot-h" className="flex items-center justify-between gap-3">
             <div>
               <h2 id="slot-h" className="text-heading font-bold">Passenger slot</h2>

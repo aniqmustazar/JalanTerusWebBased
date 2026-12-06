@@ -28,7 +28,6 @@ export interface MapNav {
 
 const DEFAULT_CENTER = { lat: 3.139, lng: 101.6869 }; // Kuala Lumpur — initial camera only, never shown as anyone's position
 const FOLLOW_ZOOM = 17;
-const FOLLOW_TILT = 45;
 // Room for the top manoeuvre banner and bottom journey bar when fitting the route.
 const OVERLAY_PADDING = { top: 150, bottom: 190, left: 40, right: 40 };
 
@@ -81,8 +80,10 @@ export function MapView({ markers, polyline, personalPolyline, center, className
   return (
     <div className={`relative overflow-hidden ${frame}`}>
       <div className="absolute inset-0" role="region" aria-label="Map. Positions, the route and the next manoeuvre are also given as text on this page.">
+        {/* I2-03 flat 2D map: vector (heading-up follow + Advanced Markers) with tilt fixed at 0 and tilt gestures off, so
+            buildings stay flat footprints. Turning 3D buildings off for every zoom is a Map ID style setting (see README). */}
         <Map mapId={publicEnv.mapsMapId} renderingType="VECTOR" defaultCenter={center ?? DEFAULT_CENTER} defaultZoom={center ? 15 : 11}
-          gestureHandling="greedy" disableDefaultUI={!!nav || immersive} zoomControl={immersive ? wide : undefined} clickableIcons={false}>
+          defaultTilt={0} tiltInteractionEnabled={false} gestureHandling="greedy" disableDefaultUI={!!nav || immersive} zoomControl={immersive ? wide : undefined} clickableIcons={false}>
           {markers.map((m) => (
             <AdvancedMarker key={m.id} position={m.position} title={m.label} zIndex={m.kind === "me" ? 1000 : undefined}>
               <MarkerPin kind={m.kind} label={m.label} rotation={m.kind === "me" && m.heading != null ? m.heading - mapHeading : null} />
@@ -169,7 +170,7 @@ function FitTo({ markers, encoded }: { markers: MapMarker[]; encoded: string | n
 
 /**
  * Applies the camera intent to THIS map only. Follow = close camera that tracks each fresh fix (heading-up and
- * tilted on vector maps, north-up fallback on raster). Preview/overview = fit the route once on entry or route change.
+ * flat on vector maps, north-up fallback on raster). Preview/overview = fit the route once on entry or route change.
  * A user gesture switches to free exploration (no snapping back) until Recenter.
  */
 function NavCameraControl({ nav }: { nav: MapNav }) {
@@ -203,7 +204,7 @@ function NavCameraControl({ nav }: { nav: MapNav }) {
       if (map.getZoom() !== FOLLOW_ZOOM) map.setZoom(FOLLOW_ZOOM);
       return;
     }
-    const from = { c: map.getCenter()?.toJSON() ?? position, h: map.getHeading() ?? 0, t: map.getTilt() ?? 0, z: map.getZoom() ?? FOLLOW_ZOOM };
+    const from = { c: map.getCenter()?.toJSON() ?? position, h: map.getHeading() ?? 0, z: map.getZoom() ?? FOLLOW_ZOOM };
     const to = { lat: position.lat, lng: position.lng, h: heading ?? from.h };
     const dh = ((to.h - from.h + 540) % 360) - 180; // shortest rotation
     const start = performance.now(), DURATION = 650;
@@ -212,7 +213,7 @@ function NavCameraControl({ nav }: { nav: MapNav }) {
       const k = Math.min(1, (now - start) / DURATION), e = 1 - (1 - k) ** 3;
       map.moveCamera({
         center: { lat: from.c.lat + (to.lat - from.c.lat) * e, lng: from.c.lng + (to.lng - from.c.lng) * e },
-        heading: (from.h + dh * e + 360) % 360, tilt: from.t + (FOLLOW_TILT - from.t) * e, zoom: from.z + (FOLLOW_ZOOM - from.z) * e,
+        heading: (from.h + dh * e + 360) % 360, tilt: 0, zoom: from.z + (FOLLOW_ZOOM - from.z) * e,
       });
       anim.current = k < 1 ? requestAnimationFrame(step) : null;
     };

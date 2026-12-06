@@ -146,7 +146,8 @@ export interface Round {
   openedAt: number;
   expiresAt: number;
   closedAt?: number;
-  closedBy?: "deadline" | "host";
+  /** allVoted (I2-06): every frozen voter voted before the deadline. Older rounds only have deadline/host. */
+  closedBy?: "deadline" | "host" | "allVoted";
   tally?: { accept: number; reject: number; eligible: number };
   baseRouteVersion: number;
   awaitingHostExpiresAt?: number;
@@ -217,6 +218,26 @@ export interface CopilotMeta {
   tokenVersion: number;
   createdAt: number;
   updatedAt: number;
+  /**
+   * I2-11: the last journey reached its main destination (route cleared). version = that journey's final version.
+   * stops = bypassed, unfinished stop occurrences (with their sid) carried into the next journey; never completed ones.
+   */
+  arrived?: { name: string; at: number; version: number; stops?: Place[]; travelMode?: TravelMode } | null;
+}
+
+/**
+ * I2-01 copilotSessions/{id}/guide: the driver's sanitized navigation position for the CURRENT passenger only.
+ * routeVersion ties it to one route; ts is server time. following=false means the driver paused guidance.
+ */
+export interface CopilotGuide {
+  lat: number;
+  lng: number;
+  accuracy: number;
+  heading?: number;
+  ageMs: number;
+  ts: number;
+  routeVersion: number;
+  following: boolean;
 }
 
 export interface CopilotRoute extends RouteGeometry {

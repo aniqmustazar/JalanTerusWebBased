@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_JOIN_DISTANCE_M } from "./constants";
 import { decodePolyline, distanceM } from "./geo";
 import {
-  applyRouteChange, canSendWalkie, entryDecision, normalizeRoomCode, normalizeUsername, sosEndDecision,
+  allVoted, applyRouteChange, canSendWalkie, entryDecision, normalizeRoomCode, normalizeUsername, sosEndDecision,
   sosNavTarget, tallyVotes, validateDuration, validateFirstJoinProximity,
 } from "./rules";
 import type { MemberLocation, SosIncident } from "./types";
@@ -54,6 +54,12 @@ describe("tally (VOTE-07, AT-07)", () => {
   it("0–0 and ties go to host", () => {
     expect(tallyVotes(eligible, {}).outcome).toBe("awaitingHost");
     expect(tallyVotes(eligible, { a: v("accept"), b: v("reject") }).outcome).toBe("awaitingHost");
+  });
+  it("all-voted needs every frozen voter and a non-empty electorate (I2-06)", () => {
+    expect(allVoted({ a: true }, { a: v("accept") })).toBe(true); // proposer-only 1/1
+    expect(allVoted({ a: true, b: true }, { a: v("accept") })).toBe(false);
+    expect(allVoted({ a: true, b: true }, { a: v("accept"), b: v("reject"), zz: v("accept") })).toBe(true);
+    expect(allVoted({}, {})).toBe(false);
   });
   it("ignores votes from outside the frozen list", () => {
     expect(tallyVotes({ a: true }, { a: v("reject"), zz: v("accept"), yy: v("accept") }).outcome).toBe("rejected");

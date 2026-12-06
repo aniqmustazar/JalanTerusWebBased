@@ -2,7 +2,7 @@ import { onCall } from "firebase-functions/v2/https";
 import { z } from "zod";
 import { VOTE_DEFAULT_SEC } from "../../../../shared/constants";
 import { newStopId } from "../../../../shared/journey";
-import { validateDuration } from "../../../../shared/rules";
+import { allVoted, validateDuration } from "../../../../shared/rules";
 import type { Participant, Place, Proposal, RoomMeta, Round, RouteChange, SharedRoute, Vote } from "../../../../shared/types";
 import { callableOpts, db, now, ROUTES_KEY } from "../core/admin";
 import { fail, logSafe, wrapUnexpected } from "../core/errors";
@@ -104,9 +104,14 @@ export const voting = onCall({ ...callableOpts, secrets: [ROUTES_KEY] }, async (
           if (!written) fail("ROOM_ENDED");
           return round;
         })().catch(async (e) => { await releaseSlot(input.roomId, roundId); throw e; });
-        await enqueue("finalizeVoteTask", { roomId: input.roomId, roundId }, round.expiresAt, `finalize-${input.roomId}-${roundId}`);
         logSafe("vote_opened", { roomId: input.roomId, roundId, mode: input.mode, durationSec: input.durationSec });
-        return { roundId, expiresAt: round.expiresAt };
+        // I2-06: a proposer-only electorate (1/1) is already complete — close and apply now, no deadline task needed.
+        if (allVoted(round.eligibleVoters, round.votes)) {
+          const after = await reconcileRound(input.roomId, roundId);
+          return { roundId, expiresAt: round.expiresAt, status: after?.status ?? null };
+        }
+        await enqueue("finalizeVoteTask", { roomId: input.roomId, roundId }, round.expiresAt, `finalize-${input.roomId}-${roundId}`);
+        return { roundId, expiresAt: round.expiresAt, status: round.status };
       }
 
       case "castVote": {
@@ -133,7 +138,9 @@ export const voting = onCall({ ...callableOpts, secrets: [ROUTES_KEY] }, async (
           fail("ROUND_CLOSED", { status: r?.status ?? null });
         }
         await touchRoom(input.roomId);
-        return { ok: true };
+        // I2-06: the last frozen vote closes the round immediately (idempotent; a no-op while votes are missing).
+        const after = await reconcileRound(input.roomId, input.roundId);
+        return { ok: true, status: after?.status ?? null };
       }
 
       case "endVote": {
@@ -142,7 +149,7 @@ export const voting = onCall({ ...callableOpts, secrets: [ROUTES_KEY] }, async (
         if (r.status !== "open") fail("ROUND_CLOSED");
         // C05: the host may end ANY open round early. It closes voting and counts the valid votes as at the deadline
         // (majority / tie -> awaiting host); it never forces an approval.
-        await finalizeRound(input.roomId, input.roundId, true);
+        await finalizeRound(input.roomId, input.roundId, "host");
         const after = await reconcileRound(input.roomId, input.roundId);
         return { status: after?.status ?? null };
       }

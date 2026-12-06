@@ -1,6 +1,6 @@
 # Architecture, contracts and security (output copy, adapted)
 
-Adapted from the web system design (`system design web based/02–05`) with the owner's changes (AI excluded, release-to-send Walkie Talkie, personal Spotify, email/password auth, revised SOS).
+Adapted from the web system design (`system design web based/02–05`) with the owner's changes (AI excluded, live WebRTC room audio since 6 Dec 2026 — previously release-to-send clips — personal Spotify, email/password auth, revised SOS).
 
 ## 1. Components
 

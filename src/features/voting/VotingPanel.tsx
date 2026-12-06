@@ -10,7 +10,8 @@ import { describeChange, tallyVotes } from "@shared/rules";
 import type { Place, Round, SharedRoute } from "@shared/types";
 import { Sheet } from "@/components/MapShell";
 import { Button, ErrorNotice, Notice, Segmented, useCommand } from "@/components/ui";
-import { useRtdbValue, valueOf } from "@/hooks/useRtdb";
+import { useRtdbValue } from "@/hooks/useRtdb";
+import type { AppError } from "@/lib/errors/appError";
 import { db } from "@/lib/firebase/client";
 import { votingCmd, type ChangeInput } from "@/lib/repositories/commands";
 import type { Position } from "@/features/locations/useLocation";
@@ -18,12 +19,20 @@ import { PlaceSearch } from "@/features/navigation/PlaceSearch";
 
 const latestRoundQuery = (p: string) => query(ref(db(), p), orderByChild("openedAt"), limitToLast(1));
 
-/** The newest round (one bounded subscription per room screen). */
-export function useLatestRound(roomId: string) {
-  const latest = valueOf(useRtdbValue<Record<string, Round>>(`rooms/${roomId}/rounds`, latestRoundQuery));
-  const entry = latest ? Object.entries(latest)[0] : undefined;
-  return entry ? { roundId: entry[0], round: entry[1] } : null;
+/**
+ * The newest round (one bounded subscription per room screen).
+ * I2-05 cause: this used to subscribe before membership was confirmed. Rounds are readable only by ACTIVE members, so
+ * an early (or post-rejoin) read was denied, RTDB cancelled the listener for good, and the error was shown as
+ * "No vote yet" until a full reload. It now subscribes only while active (re-subscribing after a rejoin) and keeps
+ * loading/error apart from "no round".
+ */
+export function useLatestRound(roomId: string, active: boolean) {
+  const live = useRtdbValue<Record<string, Round>>(active ? `rooms/${roomId}/rounds` : null, latestRoundQuery);
+  const entry = live.status === "ready" && live.value ? Object.entries(live.value)[0] : undefined;
+  const value = entry ? { roundId: entry[0], round: entry[1] } : null;
+  return { value, loading: live.status === "loading", error: live.status === "error" ? live.error : null };
 }
+type Latest = ReturnType<typeof useLatestRound>;
 
 /** Still in play: voting, waiting for the host's tie decision, or applying an approved change. */
 export const roundInPlay = (r: Round) => r.status === "open" || r.status === "awaitingHost" || (r.status === "approved" && r.applyStatus !== "applied" && r.applyStatus !== "applyFailed");
@@ -32,7 +41,7 @@ export type VoteStep = "propose" | "active" | "result";
 
 export function VoteSheet({ step, setStep, back, roomId, uid, isHost, route, latest, activeRoundId, serverNow, position, onClose }: {
   step: VoteStep; setStep: (s: VoteStep, back?: boolean) => void; back?: boolean;
-  roomId: string; uid: string; isHost: boolean; route: SharedRoute | null; latest: ReturnType<typeof useLatestRound>;
+  roomId: string; uid: string; isHost: boolean; route: SharedRoute | null; latest: Latest;
   activeRoundId: string | null | undefined; serverNow: number; position: Position | null; onClose: () => void;
 }) {
   const busy = !!activeRoundId;
@@ -49,15 +58,23 @@ export function VoteSheet({ step, setStep, back, roomId, uid, isHost, route, lat
       </Sheet>
     );
   }
-  const r = latest;
+  const r = latest.value;
+  // The room's active round wins over "latest": until that round arrives we are loading, never "no vote".
+  const waitingForActive = !!activeRoundId && r?.roundId !== activeRoundId;
   return (
     <Sheet title={step === "result" ? "Vote result" : "Vote"} step={step} back={back} onClose={onClose}
       onBack={!r || !roundInPlay(r.round) ? () => setStep("propose", true) : undefined}>
-      {!r ? <Notice tone="info" title="No vote yet" /> : step === "result" && r.round.status !== "open" && r.round.status !== "awaitingHost"
+      {latest.error ? <RoundReadError error={latest.error} />
+        : latest.loading || waitingForActive ? <Notice tone="wait" title="Loading the vote…" />
+        : !r ? <Notice tone="info" title="No vote yet">Propose a change to open one.</Notice> : step === "result" && r.round.status !== "open" && r.round.status !== "awaitingHost"
         ? <RoundResult roomId={roomId} roundId={r.roundId} round={r.round} isHost={isHost} route={route} />
         : <ActiveRound roomId={roomId} roundId={r.roundId} round={r.round} uid={uid} isHost={isHost} serverNow={serverNow} route={route} />}
     </Sheet>
   );
+}
+
+function RoundReadError({ error }: { error: AppError }) {
+  return <ErrorNotice error={error} title="The vote could not be loaded — this is not 'no vote'. Reopen the room if it persists." />;
 }
 
 /** Accessible up/down number picker over the supported durations only (server enforces 15–120 s too). */
@@ -137,14 +154,16 @@ function ActiveRound({ roomId, roundId, round, uid, isHost, serverNow, route }: 
   const cmd = useCommand();
   const myVote = round.votes?.[uid]?.choice;
   const eligible = !!round.eligibleVoters?.[uid];
+  // Countdown from the STORED server deadline (never restarted by re-renders or remounts); the server decides validity.
   const left = Math.max(0, Math.ceil((round.expiresAt - serverNow) / 1000));
+  const closing = round.status === "open" && left === 0;
   const hostLeft = Math.max(0, Math.ceil(((round.awaitingHostExpiresAt ?? 0) - serverNow) / 1000));
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm text-secondary">Proposed by {round.proposerName}{round.status === "open" ? <> · <strong className="tabular-nums text-ink">{left}s left</strong></> : null}</p>
+      <p className="text-sm text-secondary">Proposed by {round.proposerName}{round.status === "open" ? <> · <strong className="tabular-nums text-ink">{closing ? "closing…" : `${left}s left`}</strong> of {round.durationSec}s</> : null}</p>
       <h3 className="text-title font-bold">{describeChange(round.change, route?.stops ?? [])}?</h3>
       <Counts round={round} />
-      {round.status === "open" ? (
+      {closing ? <Notice tone="wait" title="Time is up — counting votes…">The server is closing this round.</Notice> : round.status === "open" ? (
         eligible ? (
           myVote ? <Notice tone="success" title={`Your vote: ${myVote === "accept" ? "Accept" : "Reject"}, recorded`}>Your first vote is final.</Notice> : (
             <div className="grid grid-cols-2 gap-2">
@@ -154,10 +173,10 @@ function ActiveRound({ roomId, roundId, round, uid, isHost, serverNow, route }: 
           )
         ) : <Notice tone="info" title="You joined after this vote opened">You can vote in the next round.</Notice>
       ) : null}
-      {round.status === "open" && isHost ? (
+      {round.status === "open" && isHost && !closing ? (
         <Button size="lg" variant="secondary" busy={cmd.busy} onClick={() => cmd.run(() => votingCmd.end(roomId, roundId))}>End Voting</Button>
       ) : null}
-      {round.status === "open" ? <p className="text-xs text-secondary">Most valid votes wins; a tie goes to the host. The server deadline decides — this countdown is a display.{isHost ? " Ending early counts the votes so far; it never forces approval." : ""}</p> : null}
+      {round.status === "open" ? <p className="text-xs text-secondary">Closes as soon as everyone eligible has voted, or at the deadline. Most valid votes wins; a tie goes to the host. The server deadline decides — this countdown is a display.{isHost ? " Ending early counts the votes so far; it never forces approval." : ""}</p> : null}
       {round.status === "awaitingHost" && isHost ? (
         <div className="flex flex-col gap-2">
           <Notice tone="wait" title={`Tie — your decision (${hostLeft}s)`}>If you do not decide, the current route is kept.</Notice>
@@ -179,6 +198,7 @@ function RoundResult({ roomId, roundId, round, isHost, route }: { roomId: string
     <div className="flex flex-col gap-3">
       <h3 className="text-heading font-bold">{describeChange(round.change, route?.stops ?? [])}</h3>
       <Counts round={round} />
+      {round.closedBy === "allVoted" ? <p className="text-center text-sm text-secondary">Closed early: everyone eligible voted.</p> : null}
       <div aria-live="polite">
         {round.status === "approved" && round.applyStatus === "applied" && round.appliedRouteVersion
           ? <p className="text-center text-title font-bold text-primary">Now route version {round.appliedRouteVersion}</p>
@@ -193,6 +213,7 @@ function RoundResult({ roomId, roundId, round, isHost, route }: { roomId: string
           )
           : round.status === "approved" ? <Notice tone="wait" title="Approved — applying the change…">The current route stays until the new one is published.</Notice>
           : round.status === "rejected" ? <p className="text-center font-semibold">Rejected — the current route stays.</p>
+          : round.status === "awaitingHost" ? <p className="text-center font-semibold">Tie — waiting for the host.</p>
           : <p className="text-center font-semibold">Kept — the current route stays.</p>}
       </div>
       {cmd.error ? <ErrorNotice error={cmd.error} /> : null}

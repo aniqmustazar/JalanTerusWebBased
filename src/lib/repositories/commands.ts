@@ -73,8 +73,8 @@ export const copilotCmd = {
     call<{ version: number }>("copilot", { action: "setRoute", sessionId, origin, destinationPlaceId, stopPlaceIds, travelMode, baseVersion, ...(stopIds ? { stopIds } : {}), ...(target !== undefined ? { target } : {}) }),
   /** N03: driver or current passenger picks the leg target (null = destination). */
   selectTarget: (sessionId: string, target: string | null, baseVersion: number) => call<{ version: number }>("copilot", { action: "selectTarget", sessionId, target, baseVersion }),
-  /** N01: driver-only, reports arrival at the ACTIVE target stop. */
-  arrive: (sessionId: string, sid: string, origin: LatLng, baseVersion: number) => call<{ version: number }>("copilot", { action: "arrive", sessionId, sid, origin, baseVersion }),
+  /** N01: driver-only, reports arrival at the ACTIVE target stop; sid null = main destination (I2-11, clears the route). */
+  arrive: (sessionId: string, sid: string | null, origin: LatLng, baseVersion: number) => call<{ version: number }>("copilot", { action: "arrive", sessionId, sid, origin, baseVersion }),
   /** Driver or current passenger changes the route directly (no approval); planned from the driver's position. */
   edit: (sessionId: string, change: ChangeInput, baseVersion: number) => call<{ version: number }>("copilot", { action: "edit", sessionId, change, baseVersion }),
   leave: (sessionId: string) => call<{ ok: true }>("copilot", { action: "leave", sessionId }),
@@ -94,6 +94,8 @@ export const sosCmd = {
 export const walkieCmd = {
   admit: (roomId: string) => call<{ allowed: true }>("walkie", { action: "admit", roomId }),
   setVoice: (roomId: string, p: { enabled?: boolean; muteAll?: boolean }) => call<{ ok: true }>("walkie", { action: "setVoice", roomId, ...p }),
+  /** I2-07: STUN/TURN settings for live room audio (TURN credentials are short-lived; relay=false means STUN only). */
+  ice: (roomId: string) => call<{ iceServers: Array<{ urls: string[]; username?: string; credential?: string }>; relay: boolean }>("walkie", { action: "ice", roomId }),
 };
 
 export interface SpotifyPlaylist { id: string; name: string; image: string | null; url: string | null; owner: string | null }
