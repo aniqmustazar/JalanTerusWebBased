@@ -23,6 +23,12 @@ const UI_TIMEOUT_MS = 90_000;
 type Op = "google" | "googleRedirect" | "email";
 const formError = (code: string, message: string, action: string): AppError => ({ code, message, action, saved: "nothing" });
 
+// Empty and badly formatted emails get different messages; Firebase still makes the final check.
+const emailError = (email: string, emptyMessage: string, action: string): AppError | null =>
+  !email.trim() ? formError("EMAIL_REQUIRED", emptyMessage, action)
+  : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? formError("EMAIL_INVALID", "That email address doesn't look valid. Check it and try again.", action)
+  : null;
+
 export default function LoginPage() {
   const router = useRouter();
   const { status, error: authError } = useAuth();
@@ -109,10 +115,12 @@ export default function LoginPage() {
     if (op) return;
     setError(null); setInfo(null);
     if (mode === "reset") {
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError(formError("EMAIL_INVALID", "Enter the email address of your account.", "Password reset links are sent by email; usernames cannot be used here.")); return; }
+      const bad = emailError(email, "Enter the email address of your account.", "Password reset links are sent by email; usernames cannot be used here.");
+      if (bad) { setError(bad); return; }
     } else if (mode === "register") {
       if (!normalizeUsername(username)) { setError(formError("USERNAME_INVALID", `Username must be ${USERNAME_MIN}–${USERNAME_MAX} letters, numbers, dot or underscore.`, "Edit the username.")); return; }
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError(formError("EMAIL_INVALID", "Enter a real email address.", "It is used for verification and password reset.")); return; }
+      const bad = emailError(email, "Enter your email address.", "It is used for verification and password reset.");
+      if (bad) { setError(bad); return; }
       if (!passwordOk(password)) { setError(formError("AUTH_WEAK_PASSWORD", "Password is too weak.", PASSWORD_HINT)); return; }
       if (password !== confirm) { setError(formError("PASSWORD_MISMATCH", "Passwords do not match.", "Type the same password twice.")); return; }
     } else if (!parseSignInIdentifier(identifier) || !password) {
@@ -156,7 +164,7 @@ export default function LoginPage() {
     <main id="main" className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-6 p-4">
       <div className="flex flex-col items-center gap-2 text-center">
         <Wordmark />
-        <p className="text-secondary">A shared heading.</p>
+        <p className="text-secondary">Travel together with your convoy</p>
       </div>
       {status === "error" && authError ? <ErrorNotice error={authError} /> : null}
       <div className="flex flex-col gap-2">
