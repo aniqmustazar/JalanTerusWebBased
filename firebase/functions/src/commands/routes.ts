@@ -1,6 +1,7 @@
 import { onCall } from "firebase-functions/v2/https";
 import { z } from "zod";
 import { MAX_STOPS, ROUTE_ORIGIN_MAX_AGE_MS } from "../../../../shared/constants";
+import { newStopId } from "../../../../shared/journey";
 import { hostFixAgeMs } from "../../../../shared/rules";
 import type { MemberLocation, RoomMeta, SharedRoute } from "../../../../shared/types";
 import { callableOpts, db, now, ROUTES_KEY } from "../core/admin";
@@ -53,7 +54,7 @@ export const routes = onCall({ ...callableOpts, secrets: [ROUTES_KEY] }, async (
     if (!claim.snapshot.exists()) fail("ROOM_NOT_FOUND");
     if (!claim.committed) fail("ROUTE_ALREADY_SET");
     const route: SharedRoute = {
-      ...geometry, version: 1, routeId: `${input.roomId}-v1`, destination, stops, origin,
+      ...geometry, version: 1, routeId: `${input.roomId}-v1`, destination, stops: stops.map((x) => ({ ...x, sid: newStopId() })), origin,
       travelMode: input.travelMode, computedAt: now(), sourceRoundId: null,
     };
     await writeIfRoomActive(input.roomId, { [`rooms/${input.roomId}/route`]: route });

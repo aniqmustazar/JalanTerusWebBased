@@ -114,3 +114,27 @@ describe("Co-Pilot session paths", () => {
     await assertFails(get(ref(as("pax"), `copilotSessions/${S}/proposals`)));
   });
 });
+
+describe("R02 expired rooms", () => {
+  it("live data is unreadable and location/presence writes fail once expiresAt has passed; meta and own status stay readable", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => { await set(ref(ctx.database(), `rooms/${R}/meta/expiresAt`), Date.now() - 1000); });
+    await assertFails(get(ref(as("mem"), `rooms/${R}/route`)));
+    await assertFails(get(ref(as("mem"), `rooms/${R}/locations`)));
+    await assertFails(get(ref(as("mem"), `rooms/${R}/participants`)));
+    await assertFails(set(ref(as("mem"), `rooms/${R}/locations/mem`), loc));
+    await assertFails(set(ref(as("mem"), `rooms/${R}/presence/mem`), { state: "connected", lastChanged: serverTimestamp() }));
+    await assertSucceeds(get(ref(as("mem"), `rooms/${R}/meta`)));
+    await assertSucceeds(get(ref(as("mem"), `rooms/${R}/participants/mem`)));
+    await assertSucceeds(set(ref(as("mem"), `rooms/${R}/locations/mem`), null)); // removing own location is always allowed
+  });
+  it("before the deadline the same member reads and writes normally", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => { await set(ref(ctx.database(), `rooms/${R}/meta/expiresAt`), Date.now() + 3600_000); });
+    await assertSucceeds(get(ref(as("mem"), `rooms/${R}/route`)));
+    await assertSucceeds(set(ref(as("mem"), `rooms/${R}/locations/mem`), loc));
+  });
+  it("own room summaries are readable only by their owner", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => { await set(ref(ctx.database(), "userRooms/mem/r1"), { name: "x", verifiedAt: 1, isHost: false }); });
+    await assertSucceeds(get(ref(as("mem"), "userRooms/mem")));
+    await assertFails(get(ref(as("host"), "userRooms/mem")));
+  });
+});

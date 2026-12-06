@@ -3,22 +3,24 @@ import { onCall } from "firebase-functions/v2/https";
 import { distanceBetween, geohashForLocation, geohashQueryBounds } from "geofire-common";
 import { z } from "zod";
 import { DISCOVERY_RADIUS_M } from "../../../../shared/constants";
+import { isExpired, validateExpiryDate } from "../../../../shared/expiry";
 import {
   entryDecision, isHostFixUsable, normalizeRoomCode, ROOM_CODE_ALPHABET, validateFirstJoinProximity, validateFix,
 } from "../../../../shared/rules";
-import type { EntryMode, Fix, JoinRequest, JoinVia, MemberLocation, Participant, RoomMeta } from "../../../../shared/types";
+import type { EntryMode, Fix, JoinRequest, JoinVia, MemberLocation, Participant, RoomMeta, UserRoomEntry } from "../../../../shared/types";
 import { callableOpts, db, now, SERVER_TS } from "../core/admin";
 import { fail, logSafe, wrapUnexpected } from "../core/errors";
 import { getRoomMeta, requireActiveMember, requireHost, requireUser, requireVerifiedMember } from "../core/guards";
 import { rateLimit } from "../core/rateLimit";
 import { touchRoom, writeIfRoomActive } from "../core/room";
-import { EntryModeSchema, FixSchema, Id, parse } from "../core/schemas";
+import { EntryModeSchema, FixSchema, Id, IsoDate, parse } from "../core/schemas";
 import { endRoomData } from "../domain/roomEnd";
 
 const Token = z.string().regex(/^[A-Za-z0-9_-]{32,64}$/);
 
 const Input = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("createRoom"), name: z.string().trim().min(1).max(60), entryMode: EntryModeSchema, fix: FixSchema, requestId: Id }),
+  // R02: new rooms must choose an expiry date (ISO date, meaning 00:00 Asia/Kuala_Lumpur at its start).
+  z.object({ action: z.literal("createRoom"), name: z.string().trim().min(1).max(60), entryMode: EntryModeSchema, fix: FixSchema, requestId: Id, expiryDate: IsoDate }),
   z.object({ action: z.literal("updateSettings"), roomId: Id, entryMode: EntryModeSchema.optional(), fix: FixSchema.optional() }),
   z.object({ action: z.literal("getInvite"), roomId: Id }),
   z.object({ action: z.literal("findNearby"), fix: FixSchema }),
@@ -36,6 +38,7 @@ const Input = z.discriminatedUnion("action", [
   z.object({ action: z.literal("leave"), roomId: Id }),
   z.object({ action: z.literal("rejoin"), roomId: Id }),
   z.object({ action: z.literal("end"), roomId: Id }),
+  z.object({ action: z.literal("delete"), roomId: Id }),
 ]);
 
 const newToken = () => randomBytes(32).toString("base64url");
@@ -58,12 +61,17 @@ async function reserveCode(roomId: string): Promise<string> {
   fail("INTERNAL");
 }
 
-function verifyUpdates(roomId: string, uid: string, displayName: string, roomName: string, via: JoinVia, hadRequest: boolean) {
+/** Own-user room summary: what the Rejoin list needs without reading the room itself (R01). */
+export function roomSummary(meta: Pick<RoomMeta, "name" | "expiresAt" | "expiryDate">, isHost: boolean, t: number): UserRoomEntry {
+  return { name: meta.name, verifiedAt: t, isHost, ...(meta.expiresAt ? { expiresAt: meta.expiresAt, expiryDate: meta.expiryDate } : {}) };
+}
+
+function verifyUpdates(roomId: string, uid: string, displayName: string, meta: RoomMeta, via: JoinVia, hadRequest: boolean) {
   const t = now();
   const u: Record<string, unknown> = {
     [`rooms/${roomId}/verifiedMembers/${uid}`]: { verifiedAt: t, via },
     [`rooms/${roomId}/participants/${uid}`]: { status: "active", role: "member", displayName, updatedAt: t } satisfies Participant,
-    [`userRooms/${uid}/${roomId}`]: { name: roomName, verifiedAt: t },
+    [`userRooms/${uid}/${roomId}`]: roomSummary(meta, false, t),
   };
   if (hadRequest) u[`rooms/${roomId}/joinRequests/${uid}/status`] = "approved";
   return u;
@@ -118,11 +126,15 @@ export const rooms = onCall(callableOpts, async (req) => {
         await rateLimit("createRoom", uid);
         const fixCheck = validateFix(input.fix);
         if (!fixCheck.ok) fail(fixCheck.reason);
+        const expiry = validateExpiryDate(input.expiryDate, t);
+        if (!expiry.ok) fail("INVALID_EXPIRY");
         // Idempotency: the requestId is claimed atomically, so concurrent duplicates cannot create two rooms.
         const reqRef = db().ref(`createRequests/${uid}/${input.requestId}`);
         const roomId = db().ref("rooms").push().key!;
         let owner = null as string | null;
         await reqRef.transaction((cur: string | null) => { owner = cur; return cur === null ? roomId : undefined; });
+        // Tombstone left by endRoomData: that room was ended/deleted/expired; never recreate it from a late retry.
+        if (owner !== null && String(owner).startsWith("ended-")) fail("ROOM_ENDED");
         if (owner !== null) {
           // Another attempt with this id exists: return its room, waiting briefly if it is still being created.
           for (let i = 0; i < 6; i++) {
@@ -140,6 +152,7 @@ export const rooms = onCall(callableOpts, async (req) => {
         const meta: RoomMeta = {
           name: input.name, code, hostUid: uid, hostDisplayName: profile.displayName, entryMode: input.entryMode,
           status: "active", createdAt: t, lastActivityAt: t, activeRoundId: null, routeVersion: 0,
+          expiresAt: expiry.expiresAt, expiryDate: input.expiryDate,
         };
         const updates: Record<string, unknown> = {
           [`rooms/${roomId}/meta`]: meta,
@@ -147,9 +160,9 @@ export const rooms = onCall(callableOpts, async (req) => {
           [`rooms/${roomId}/participants/${uid}`]: { status: "active", role: "host", displayName: profile.displayName, updatedAt: t } satisfies Participant,
           [`rooms/${roomId}/locations/${uid}`]: { lat: input.fix.lat, lng: input.fix.lng, accuracy: input.fix.accuracy, ageMs: input.fix.ageMs, ts: SERVER_TS },
           [`rooms/${roomId}/voice`]: { enabled: true, muteAll: false, updatedAt: t },
-          [`userRooms/${uid}/${roomId}`]: { name: input.name, verifiedAt: t },
+          [`userRooms/${uid}/${roomId}`]: roomSummary(meta, true, t),
           [`discoveryIndex/${roomId}`]: { geohash: geohashForLocation([input.fix.lat, input.fix.lng]), lat: input.fix.lat, lng: input.fix.lng, updatedAt: t },
-          [`roomPrivate/${roomId}`]: { code, inviteToken },
+          [`roomPrivate/${roomId}`]: { code, inviteToken, createdBy: { uid, requestId: input.requestId } },
           [`createRequests/${uid}/${input.requestId}`]: roomId,
         };
         if (inviteToken) updates[`roomInvites/${inviteToken}`] = roomId;
@@ -207,7 +220,7 @@ export const rooms = onCall(callableOpts, async (req) => {
         const candidates = [...near].sort((a, b) => a[1] - b[1]).slice(0, DISCOVERY_MAX_CHECKS).map(([id]) => id);
         const checked = await Promise.all(candidates.map(async (roomId) => {
           const meta = (await db().ref(`rooms/${roomId}/meta`).get()).val() as RoomMeta | null;
-          if (!meta || meta.status !== "active") return null;
+          if (!meta || meta.status !== "active" || isExpired(meta, now())) return null;
           // U-13: exclude rooms whose host fix is stale/inaccurate or no longer nearby.
           const host = (await db().ref(`rooms/${roomId}/locations/${meta.hostUid}`).get()).val() as MemberLocation | null;
           if (!isHostFixUsable(host, now()) || distanceBetween([host.lat, host.lng], center) * 1000 > DISCOVERY_RADIUS_M) return null;
@@ -253,7 +266,7 @@ export const rooms = onCall(callableOpts, async (req) => {
           await touchRoom(roomId);
           return { status: "pending", roomId };
         }
-        await writeIfRoomActive(roomId, verifyUpdates(roomId, uid, profile.displayName, meta.name, input.via, false));
+        await writeIfRoomActive(roomId, verifyUpdates(roomId, uid, profile.displayName, meta, input.via, false));
         await touchRoom(roomId);
         return { status: "verified", roomId };
       }
@@ -264,7 +277,7 @@ export const rooms = onCall(callableOpts, async (req) => {
         const all = (await db().ref(`rooms/${input.roomId}/joinRequests`).get()).val() as Record<string, JoinRequest> | null;
         const targets = Object.entries(all ?? {}).filter(([u, r]) => r.status === "pending" && (input.action === "acceptAll" || u === input.uid));
         let updates: Record<string, unknown> = {};
-        for (const [u, r] of targets) updates = { ...updates, ...verifyUpdates(input.roomId, u, r.displayName, meta.name, r.via, true) };
+        for (const [u, r] of targets) updates = { ...updates, ...verifyUpdates(input.roomId, u, r.displayName, meta, r.via, true) };
         if (targets.length) await writeIfRoomActive(input.roomId, updates);
         await touchRoom(input.roomId);
         return { approved: targets.length };
@@ -301,6 +314,20 @@ export const rooms = onCall(callableOpts, async (req) => {
       case "end": {
         await requireHost(input.roomId, uid);
         await endRoomData(input.roomId, "host");
+        return { ok: true };
+      }
+
+      case "delete": {
+        // R01: permanent purge by the room's stored host, even after the host left or the room expired
+        // (so not requireHost, which also needs active participation and an unexpired room).
+        const meta = (await db().ref(`rooms/${input.roomId}/meta`).get()).val() as RoomMeta | null;
+        if (!meta) {
+          // Already gone (repeat tap, or cleanup finished): only the caller's own stale summary row is removed.
+          await db().ref(`userRooms/${uid}/${input.roomId}`).remove();
+          return { ok: true };
+        }
+        if (meta.hostUid !== uid) fail("NOT_HOST");
+        await endRoomData(input.roomId, "deleted");
         return { ok: true };
       }
     }

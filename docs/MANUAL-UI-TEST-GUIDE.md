@@ -163,3 +163,21 @@ Restart `npm run dev` first (website-only change). Visual Maps behaviour was not
 | Co-Pilot → Home → Co-Pilot (same session) | Comes back in the mode you left it in |
 | Narrow (phone) and wide (laptop) layouts; QR appears/disappears (passenger joins/leaves) | Camera mode unchanged |
 | Convoy room: follow the convoy route; host publishes a new version; own-route / return-to-convoy / SOS route | Starts following; updates keep following; banner text readable; drag → Recenter |
+
+## 17. 6 Dec 2026 round — shortest phone check (two accounts, HTTPS origin)
+
+| Step | Expected |
+| --- | --- |
+| Convoy → Create: no date | Create disabled; pick tomorrow → "Room expires <date>, 12:00 AM (MYT)" |
+| Enter room as host | Full-screen map, no tab bar; location sharing starts; first-destination sheet opens once |
+| Set destination | Sheet slides to Route; Follow → banner + compact card; swipe card up → route choices |
+| Member proposes a vote (30 s default, −/+ stepper) | Host's vote sheet opens by itself; host votes, taps End Voting → result with big counts, "N not voted (M eligible)", "Now route version N" |
+| Member sends SOS | Others' SOS sheet opens; Seen resumes following; I Will Help routes to the sender and closes the sheet |
+| Walkie: hold, release | Clip sends on release; sheet shows "Use on phone for better experience" |
+| Host settings gear | Dedicated screen with Back, host controls, Leave; member gear → sheet with Leave only |
+| Leave → Rejoin / Back to Home | No tab bar; Rejoin returns to the map |
+| Convoy → Join → Rejoin Room | Room listed with expiry; host sees Host badge + Delete → confirm → room gone for both phones |
+| Solo with 2 stops: swipe leg to stop 2, drive to it | Stop 2 disappears; guidance continues to destination; stop 1 stays |
+| Solo → Co-Pilot button | Same legs continue in Co-Pilot; QR sheet auto-closes when the passenger joins |
+| Passenger picks a leg / adds a stop | Driver's route updates; passenger GPS never completes a stop |
+| Small landscape phone | Rails become rows; nothing overlaps the sheet or Google attribution |

@@ -11,6 +11,8 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Emulator dev builds never share a build cache with production-config builds.
+  distDir: process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATORS === "true" ? ".next-emulator" : ".next",
   reactStrictMode: true,
   poweredByHeader: false,
   async headers() {

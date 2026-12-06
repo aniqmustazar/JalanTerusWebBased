@@ -76,6 +76,25 @@ describe("sweepRooms", () => {
   });
 });
 
+describe("R02 expiry sweep (no client connected)", () => {
+  it("physically deletes an expired room and its indexes; an unexpired one stays", async () => {
+    await db.ref().update({ ...room("room-exp1", T), ...room("room-exp2", T) });
+    await db.ref().update({
+      "rooms/room-exp1/meta/expiresAt": T - 1,
+      "rooms/room-exp1/verifiedMembers/h": { verifiedAt: 1 },
+      "rooms/room-exp2/meta/expiresAt": T + 60_000,
+      "userRooms/h/room-exp1": { name: "x", verifiedAt: 1 },
+    });
+    await jobs.sweepRooms(T);
+    expect((await db.ref("rooms/room-exp1").get()).exists()).toBe(false);
+    expect((await db.ref("discoveryIndex/room-exp1").get()).exists()).toBe(false);
+    expect((await db.ref("userRooms/h/room-exp1").get()).exists()).toBe(false);
+    expect((await db.ref("rooms/room-exp2/meta/status").get()).val()).toBe("active");
+    await jobs.sweepRooms(T); // duplicate run is harmless
+    expect((await db.ref("rooms/room-exp1").get()).exists()).toBe(false);
+  });
+});
+
 describe("sweepCopilot", () => {
   it("deletes only expired sessions, skips idle-live ones across pages (ties included) and keeps a driver's newer pointer", async () => {
     Object.assign(jobs.LIMITS, { copilotPage: 2, copilotMaxPages: 10 });

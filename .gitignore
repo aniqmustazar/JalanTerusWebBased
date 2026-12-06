@@ -18,6 +18,8 @@ next-env.d.ts
 firebase/functions/.env
 firebase/functions/.env.*
 !firebase/functions/.env.example
+!firebase/functions/.env.demo-jalanterus
+.next-emulator/
 firebase/functions/.secret.local
 *.local
 

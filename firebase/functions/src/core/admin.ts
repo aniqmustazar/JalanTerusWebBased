@@ -3,6 +3,15 @@ import { getDatabase, ServerValue } from "firebase-admin/database";
 import { setGlobalOptions } from "firebase-functions/v2";
 import { defineSecret } from "firebase-functions/params";
 
+/**
+ * Local emulator run (set by the Firebase CLI, never in production). It must target a demo-* project, so a local run
+ * can never reach real data; in this mode providers are faked and push/Spotify are refused (see their call sites).
+ */
+export const EMULATOR = process.env.FUNCTIONS_EMULATOR === "true";
+if (EMULATOR && !(process.env.GCLOUD_PROJECT ?? "").startsWith("demo-")) {
+  throw new Error("Functions emulator must run with a demo-* project (use: npm run emulators)");
+}
+
 initializeApp(); // Managed function identity; no service-account key file.
 
 export const REGION = process.env.APP_REGION || "asia-southeast1";

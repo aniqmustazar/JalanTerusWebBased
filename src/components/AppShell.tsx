@@ -31,7 +31,7 @@ export function AppShell({ title, subtitle, actions, children, wide }: { title: 
   const path = usePathname() ?? "/";
   return (
     <div className="flex min-h-dvh flex-col">
-      <header className="sticky top-0 z-20 border-b border-outline bg-surface/95 backdrop-blur">
+      <header className="sticky top-0 z-20 border-b border-outline/70 bg-surface/90 backdrop-blur">
         <div className={`mx-auto flex items-center gap-3 px-4 py-3 ${wide ? "max-w-7xl" : "max-w-3xl"}`}>
           <Link href="/" aria-label="jalanTerus home" className="min-h-12 content-center"><BrandMark /></Link>
           <div className="min-w-0 flex-1">
@@ -44,7 +44,7 @@ export function AppShell({ title, subtitle, actions, children, wide }: { title: 
               {TABS.map((t) => (
                 <li key={t.href}>
                   <Link href={t.href} aria-current={t.match(path) ? "page" : undefined}
-                    className={`inline-flex min-h-12 items-center rounded-button px-3 font-semibold ${t.match(path) ? "bg-pale-teal text-primary" : "text-ink"}`}>{t.label}</Link>
+                    className={`press inline-flex min-h-12 items-center rounded-button px-3 font-semibold ${t.match(path) ? "bg-pale-teal text-primary" : "text-ink"}`}>{t.label}</Link>
                 </li>
               ))}
             </ul>
@@ -52,12 +52,12 @@ export function AppShell({ title, subtitle, actions, children, wide }: { title: 
         </div>
       </header>
       <main id="main" className={`mx-auto w-full flex-1 px-4 pb-28 pt-4 md:pb-8 ${wide ? "max-w-7xl" : "max-w-3xl"}`}>{children}</main>
-      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-20 border-t border-outline bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
+      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-20 border-t border-outline/70 bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
         <ul className="grid grid-cols-5">
           {TABS.map((t) => (
             <li key={t.href}>
-              <Link href={t.href} aria-current={t.match(path) ? "page" : undefined} className="flex min-h-16 flex-col items-center justify-center text-sm font-semibold">
-                <span className={`rounded-full px-3 py-1 ${t.match(path) ? "bg-pale-teal text-primary" : "text-ink"}`}>{t.label}</span>
+              <Link href={t.href} aria-current={t.match(path) ? "page" : undefined} className="press flex min-h-16 flex-col items-center justify-center text-sm font-semibold">
+                <span className={`rounded-full px-3 py-1 transition-colors ${t.match(path) ? "bg-pale-teal text-primary" : "text-secondary"}`}>{t.label}</span>
               </Link>
             </li>
           ))}

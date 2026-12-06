@@ -21,6 +21,8 @@ export interface LatLng {
 export interface Place extends LatLng {
   placeId: string;
   name: string;
+  /** Stop occurrence id (stops only; see shared/journey.ts). Absent on stops stored before ids existed. */
+  sid?: string;
 }
 
 export interface Profile {
@@ -41,6 +43,10 @@ export interface RoomMeta {
   activeRoundId?: string | null;
   routeVersion?: number;
   endedAt?: number;
+  /** R02: deletion deadline = 00:00 MYT at the start of expiryDate (UTC ms). Absent on rooms created before R02. */
+  expiresAt?: number;
+  /** R02: the chosen calendar date, ISO "YYYY-MM-DD", meaning Asia/Kuala_Lumpur. */
+  expiryDate?: string;
 }
 
 export interface Participant {
@@ -219,9 +225,15 @@ export interface CopilotRoute extends RouteGeometry {
   stops: Place[];
   travelMode: TravelMode;
   updatedAt: number;
+  /** N03: sid of the stop the leg geometry goes to; null/absent = the main destination. */
+  target?: string | null;
 }
 
+/** Own-user room summary (userRooms/{uid}/{roomId}), written only by the backend. Optional fields are absent on older rows. */
 export interface UserRoomEntry {
   name: string;
   verifiedAt: number;
+  isHost?: boolean;
+  expiresAt?: number;
+  expiryDate?: string;
 }

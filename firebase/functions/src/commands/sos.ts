@@ -3,7 +3,7 @@ import { onCall } from "firebase-functions/v2/https";
 import { z } from "zod";
 import { sosEndDecision } from "../../../../shared/rules";
 import type { Participant, SosIncident, SosResponseKind } from "../../../../shared/types";
-import { callableOpts, db, now } from "../core/admin";
+import { callableOpts, db, EMULATOR, now } from "../core/admin";
 import { fail, logSafe, wrapUnexpected } from "../core/errors";
 import { requireActiveMember, requireUser } from "../core/guards";
 import { mapLimit } from "../core/pool";
@@ -57,6 +57,10 @@ async function notifyOne(roomId: string, incidentId: string, rUid: string, sende
   const tokens = ((await db().ref(`users/${rUid}/pushTokens`).get()).val() ?? {}) as Record<string, { token: string }>;
   const entries = Object.entries(tokens);
   let accepted = 0;
+  if (EMULATOR) { // local emulator: never send a real notification
+    await db().ref(`roomPrivate/${roomId}/sosOutbox/${incidentId}/${rUid}`).set({ state: "emulatorSkipped", accepted: 0, at: now() });
+    return;
+  }
   for (const [key, { token }] of entries) {
     try {
       await getMessaging().send({

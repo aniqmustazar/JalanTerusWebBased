@@ -66,4 +66,9 @@ describe("existing mappings still work", () => {
     expect(toAppError({ reason: "ROOM_ENDED" }).code).toBe("ROOM_ENDED");
     expect(toAppError(new ConfigError(["NEXT_PUBLIC_X"]))).toMatchObject({ code: "CONFIG_MISSING", details: "NEXT_PUBLIC_X" });
   });
+  it("a reason this client does not know (older backend) stays visible, never a bare UNKNOWN", () => {
+    const e = toAppError(Object.assign(new FirebaseError("functions/invalid-argument", "x"), { details: { reason: "INVALID_MODE" } }));
+    expect(e).toMatchObject({ code: "BACKEND_VERSION", details: "functions/invalid-argument · INVALID_MODE" });
+    expect(toAppError(Object.assign(new FirebaseError("functions/internal", "x"), { details: { reason: "<b>raw</b>" } })).code).toBe("UNKNOWN");
+  });
 });

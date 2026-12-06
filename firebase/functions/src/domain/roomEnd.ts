@@ -10,14 +10,16 @@ import { logSafe } from "../core/errors";
  * A re-run completes a partial cleanup. Late workers use writeIfRoomActive / transactions on null and
  * therefore cannot recreate deleted data.
  */
-export async function endRoomData(roomId: string, reason: "host" | "inactivity"): Promise<void> {
+export type EndReason = "host" | "inactivity" | "expired" | "deleted";
+
+export async function endRoomData(roomId: string, reason: EndReason): Promise<void> {
   await db().ref(`rooms/${roomId}/meta`).transaction((m: RoomMeta | null) => {
     if (m === null) return null;
     if (m.status === "ended") return; // already ended: abort, keep going with cleanup
     return { ...m, status: "ended", endedAt: now(), activeRoundId: null };
   });
 
-  const priv = (await db().ref(`roomPrivate/${roomId}`).get()).val() as { code?: string; inviteToken?: string } | null;
+  const priv = (await db().ref(`roomPrivate/${roomId}`).get()).val() as { code?: string; inviteToken?: string; createdBy?: { uid: string; requestId: string } } | null;
   const verified = (await db().ref(`rooms/${roomId}/verifiedMembers`).get()).val() as Record<string, unknown> | null;
 
   const updates: Record<string, null> = {
@@ -27,7 +29,10 @@ export async function endRoomData(roomId: string, reason: "host" | "inactivity")
   if (priv?.code) updates[`roomCodes/${priv.code}`] = null;
   if (priv?.inviteToken) updates[`roomInvites/${priv.inviteToken}`] = null;
   for (const uid of Object.keys(verified ?? {})) updates[`userRooms/${uid}/${roomId}`] = null;
-  await db().ref().update(updates);
+  const tomb: Record<string, unknown> = { ...updates };
+  // Minimal tombstone: a late retry of the same create request must not make a new room (rooms created before R02 lack createdBy).
+  if (priv?.createdBy) tomb[`createRequests/${priv.createdBy.uid}/${priv.createdBy.requestId}`] = `ended-${roomId}`;
+  await db().ref().update(tomb);
   await db().ref(`roomPrivate/${roomId}`).remove();
 
   try {

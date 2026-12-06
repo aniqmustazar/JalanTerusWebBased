@@ -42,6 +42,7 @@ const CLIENT: Record<string, Omit<AppError, "code">> = {
   AUTH_WEAK_PASSWORD: { message: "Password does not meet the policy.", action: "Use at least 8 characters with letters and numbers.", saved: "nothing" },
   AUTH_TOO_MANY: { message: "Too many attempts.", action: "Wait a few minutes and retry.", saved: "nothing" },
   AUTH_API_KEY: { message: "The Firebase API key is invalid or restricted.", action: "Check NEXT_PUBLIC_FIREBASE_API_KEY and its restrictions.", saved: "nothing" },
+  BACKEND_VERSION: { message: "The backend answered with a reason this version of the app does not know.", action: "The website and backend versions differ. Deploy the matching backend, or test against the local emulator (npm run dev:emulators).", saved: "unknown" },
   UNKNOWN: { message: "Something went wrong.", action: "Retry. If it persists, open developer details.", saved: "unknown" },
 };
 
@@ -93,6 +94,8 @@ export function toAppError(err: unknown): AppError {
   if (err instanceof FirebaseError) {
     const reason = (err as FirebaseError & { details?: { reason?: string } }).details?.reason;
     if (isReason(reason)) return appError({ code: reason, ...REASONS[reason], details: `${err.code}` });
+    // e.g. an older deployed backend's INVALID_MODE: keep the server's reason visible instead of a bare UNKNOWN.
+    if (typeof reason === "string" && /^[A-Z_]{2,40}$/.test(reason)) return make("BACKEND_VERSION", `${err.code} · ${reason}`);
     if (err.code.startsWith("auth/")) return make(AUTH_MAP[err.code] ?? "UNKNOWN", err.code);
     if (err.code === "functions/not-found") return make("FUNCTION_NOT_DEPLOYED", err.code);
     if (err.code === "functions/unavailable" || err.code === "functions/deadline-exceeded" || err.code === "functions/internal" && /network|fetch/i.test(err.message)) return make("NETWORK", err.code);
@@ -110,3 +113,9 @@ export function toAppError(err: unknown): AppError {
 }
 
 export const clientError = make;
+
+/** Device location failures happen before any backend call: callers title them apart from backend failures. */
+export const isLocationError = (e: AppError) => e.code.startsWith("GEO_") || e.code === "CANCELLED";
+/** Title for a failure of "get my position, then call the backend". */
+export const failureTitle = (e: AppError, backendTitle: string) =>
+  isLocationError(e) ? "Your location is not available — nothing was sent" : backendTitle;

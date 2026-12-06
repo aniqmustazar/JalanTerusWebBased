@@ -8,7 +8,17 @@ const clean = (v: string | undefined) => {
   return s && !/^YOUR_|^REPLACE|^<|PLACEHOLDER/i.test(s) ? s : "";
 };
 
-export const publicEnv = {
+/**
+ * Opt-in local emulator mode (`npm run dev:emulators` only). Every Firebase value is then a fixed demo-jalanterus
+ * constant, so production values in .env.local are never read and nothing can fall back to production. Push,
+ * App Check and Spotify are off; browser Google Maps is off unless the launcher was started with --browser-maps.
+ */
+export const EMULATOR_PROJECT = "demo-jalanterus";
+export const useEmulators = process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATORS === "true";
+const emulatorMaps = process.env.NEXT_PUBLIC_EMULATOR_BROWSER_MAPS === "true";
+const region = clean(process.env.NEXT_PUBLIC_FIREBASE_FUNCTIONS_REGION) || "asia-southeast1";
+
+const productionEnv = {
   appUrl: clean(process.env.NEXT_PUBLIC_APP_URL),
   firebase: {
     apiKey: clean(process.env.NEXT_PUBLIC_FIREBASE_API_KEY),
@@ -19,7 +29,7 @@ export const publicEnv = {
     messagingSenderId: clean(process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID),
     appId: clean(process.env.NEXT_PUBLIC_FIREBASE_APP_ID),
   },
-  functionsRegion: clean(process.env.NEXT_PUBLIC_FIREBASE_FUNCTIONS_REGION) || "asia-southeast1",
+  functionsRegion: region,
   walkieMediaUrl: clean(process.env.NEXT_PUBLIC_WALKIE_MEDIA_URL),
   mapsApiKey: clean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY),
   // Google's documented development map ID works for Advanced Markers; set your own Map ID for production styling.
@@ -28,6 +38,27 @@ export const publicEnv = {
   appCheckSiteKey: clean(process.env.NEXT_PUBLIC_RECAPTCHA_ENTERPRISE_SITE_KEY),
   spotifyClientId: clean(process.env.NEXT_PUBLIC_SPOTIFY_CLIENT_ID),
 };
+
+export const publicEnv: typeof productionEnv = useEmulators ? {
+  ...productionEnv,
+  appUrl: "",
+  firebase: {
+    apiKey: "demo-api-key",
+    authDomain: `${EMULATOR_PROJECT}.firebaseapp.com`,
+    projectId: EMULATOR_PROJECT,
+    // Same namespace the Functions emulator (and its Rules) use for a demo project: "<projectId>".
+    databaseURL: `https://${EMULATOR_PROJECT}.firebaseio.com`,
+    storageBucket: `${EMULATOR_PROJECT}.appspot.com`,
+    messagingSenderId: "",
+    appId: "demo-app",
+  },
+  functionsRegion: region,
+  walkieMediaUrl: `http://127.0.0.1:5001/${EMULATOR_PROJECT}/${region}/walkieMedia`,
+  mapsApiKey: emulatorMaps ? productionEnv.mapsApiKey : "",
+  vapidKey: "",
+  appCheckSiteKey: "",
+  spotifyClientId: "",
+} : productionEnv;
 
 export const REQUIRED_FIREBASE_KEYS = [
   ["NEXT_PUBLIC_FIREBASE_API_KEY", publicEnv.firebase.apiKey],

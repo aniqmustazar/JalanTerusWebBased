@@ -179,3 +179,50 @@ describe("slot, token and end", () => {
     expect(await reason(call("pax", { action: "edit", sessionId: sid, baseVersion: 2, change: { type: "removeStop", stopIndex: 0 } }))).toBe("SESSION_ENDED");
   });
 });
+
+describe("N01–N03 leg target, bypass and driver-only stop arrival", () => {
+  it("routes one leg to the first stop; bypass to the destination keeps the stop; only the driver completes the ACTIVE stop", async () => {
+    const sid = await handoff();
+    let r = await route(sid);
+    const b = r.stops[0].sid as string;
+    expect(b).toBeTruthy();
+    expect(r.target).toBe(b);
+    expect(r.polyline).toBe("poly-STOP_B-"); // leg to the stop only, no waypoints
+
+    await joinAs("pax", sid);
+    // Passenger swipes straight to the main destination: real new leg, stop B stays unfinished and selectable.
+    expect(await call("pax", { action: "selectTarget", sessionId: sid, target: null, baseVersion: 1 })).toEqual({ version: 2 });
+    r = await route(sid);
+    expect(r.polyline).toBe("poly-UKM_SPORTS-");
+    expect(r.stops.map((s: { sid: string }) => s.sid)).toEqual([b]);
+    expect(r.target ?? null).toBeNull();
+
+    // A bypassed stop cannot be "arrived" (stale/wrong screen); passenger GPS can never complete a stop.
+    expect(await reason(call("drv", { action: "arrive", sessionId: sid, sid: b, origin: DRIVER_AT, baseVersion: 2 }))).toBe("ROUTE_CHANGED");
+    expect(await reason(call("pax", { action: "arrive", sessionId: sid, sid: b, origin: DRIVER_AT, baseVersion: 2 }))).toBe("NOT_DRIVER");
+
+    // Back to B, then the driver arrives: B is gone for good, guidance continues to the destination.
+    await call("drv", { action: "selectTarget", sessionId: sid, target: b, baseVersion: 2 });
+    expect(await call("drv", { action: "arrive", sessionId: sid, sid: b, origin: DRIVER_AT, baseVersion: 3 })).toEqual({ version: 4 });
+    r = await route(sid);
+    expect(r.stops ?? []).toEqual([]);
+    expect(r.polyline).toBe("poly-UKM_SPORTS-");
+    // A stale reroute based on the pre-arrival version cannot bring B back.
+    expect(await reason(call("drv", { action: "setRoute", sessionId: sid, origin: DRIVER_AT, destinationPlaceId: "UKM_SPORTS", stopPlaceIds: ["STOP_B"], stopIds: [b], target: b, travelMode: "TWO_WHEELER", baseVersion: 3 }))).toBe("ROUTE_CHANGED");
+  });
+  it("adding the same place again is a new occurrence and is guided to first", async () => {
+    const sid = await handoff();
+    await joinAs("pax", sid);
+    await call("pax", { action: "edit", sessionId: sid, baseVersion: 1, change: { type: "addStop", placeId: "STOP_B", stopIndex: 0 } });
+    const r = await route(sid);
+    expect(r.stops).toHaveLength(2);
+    expect(r.stops[0].sid).not.toBe(r.stops[1].sid);
+    expect(r.target).toBe(r.stops[0].sid);
+  });
+  it("a removed passenger cannot change the leg", async () => {
+    const sid = await handoff();
+    await joinAs("pax", sid);
+    await call("drv", { action: "remove", sessionId: sid });
+    expect(await reason(call("pax", { action: "selectTarget", sessionId: sid, target: null, baseVersion: 1 }))).toBe("NOT_COPILOT");
+  });
+});

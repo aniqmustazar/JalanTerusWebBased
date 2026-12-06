@@ -22,7 +22,7 @@ const CODE_FOR: Partial<Record<Reason, FunctionsErrorCode>> = {
   VOTE_FINAL: "already-exists",
   INVALID_FIX: "invalid-argument",
   INVALID_DURATION: "invalid-argument",
-  INVALID_MODE: "invalid-argument",
+  INVALID_EXPIRY: "invalid-argument",
   INVALID_CHANGE: "invalid-argument",
   ROUTE_DATA_INVALID: "failed-precondition",
   SIGNIN_FAILED: "unauthenticated",
