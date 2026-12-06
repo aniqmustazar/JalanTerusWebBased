@@ -18,6 +18,7 @@ export const viewport: Viewport = {
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  // All text is English, no i18n yet. Change lang to "ms" (or set it dynamically) when Bahasa Melayu text is added.
   return (
     <html lang="en">
       <body className="min-h-dvh antialiased">
