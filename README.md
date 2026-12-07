@@ -35,6 +35,24 @@ jalanTerus ("keep going") is a navigation app built for travelling **together**,
 - **Driver and passenger (Co-Pilot).** The passenger scans one QR code and can change the destination or plan the stops **directly** on their own phone. The driver's screen updates by itself, so nobody has to take the driver's phone. This helps most with last-minute changes, for example a couple who suddenly need to go somewhere else on the way.
 - **Solo drivers.** Plan a route with stops and drive it leg by leg, then hand it to a passenger with Co-Pilot at any time.
 
+## Proof
+
+Real users outside the team tested jalanTerus on real trips. Their test videos:
+
+**User 1: Ainin Najihah**
+
+- [Test 1](Proof/User%201%20Ainin%20Najihah/test%201.mp4)
+- [Test 2](Proof/User%201%20Ainin%20Najihah/test%202.mp4)
+- [Test 3](Proof/User%201%20Ainin%20Najihah/test%203.mp4)
+
+**User 2: Harith**
+
+- [Test 1](Proof/User%202%20Harith/Test%201.mp4)
+- [Test 2](Proof/User%202%20Harith/Test%202.mp4)
+- [Test 3 (host's view)](Proof/User%202%20Harith/Test%203%20(pov%20Host).mp4)
+
+> **Note:** These videos were recorded to collect user feedback and to meet the ILMUcode: Jom Bina Hackathon requirement that the product is used by real people. The UI has been updated since then, so some screens in the videos look different from the current live site.
+
 ## How it works
 
 - **Website:** Next.js 16 (App Router) + React 19 + Tailwind v4, Google Maps via `@vis.gl/react-google-maps`.
