@@ -10,6 +10,7 @@ import { useAuth } from "@/features/auth/AuthProvider";
 import { RejoinRooms } from "@/features/rooms/RejoinRooms";
 import { useServerTimeOffset } from "@/hooks/useRtdb";
 import { AppShell } from "@/components/AppShell";
+import { ICONS } from "@/components/icons/iconRegistry";
 import { Button, Card, EmptyState, ErrorNotice, Field, Notice, Segmented } from "@/components/ui";
 import { RequireAuth } from "@/features/auth/RequireAuth";
 import { useLocatedCommand, type LocatedPhase } from "@/features/locations/locatedCommand";
@@ -107,10 +108,21 @@ function Convoy() {
             <Card aria-label="Nearby rooms">
               <div className="flex flex-col gap-3">
                 <p className="font-semibold">Rooms near you (about 200 m)</p>
-                <Button variant="outline" busy={find.busy} disabled={find.busy} onClick={async () => {
+                <button type="button" disabled={find.busy} aria-busy={find.busy || undefined} onClick={async () => {
                   const r = await find.run((fix) => roomsCmd.findNearby(fix));
                   if (r) setNearby(r.rooms);
-                }}>Find nearby rooms</Button>
+                }} className="press mx-auto flex w-fit flex-col items-center gap-2 rounded-card p-2 text-center font-semibold text-primary disabled:cursor-wait">
+                  <span className="relative flex size-20 items-center justify-center rounded-full border-[3px] border-primary bg-surface">
+                    {/* Radar pulse while searching; the global reduced-motion rule stops it. */}
+                    {find.busy ? <>
+                      <span aria-hidden className="absolute inset-0 animate-ping rounded-full border-[3px] border-primary/60" />
+                      <span aria-hidden className="absolute -inset-3 animate-ping rounded-full border-2 border-primary/30 [animation-delay:500ms]" />
+                    </> : null}
+                    {/* The black supplied art is used as a mask so it takes the link green. */}
+                    <span aria-hidden className="size-11 bg-primary" style={{ mask: `url(${ICONS.findNearby.src}) center / contain no-repeat`, WebkitMask: `url(${ICONS.findNearby.src}) center / contain no-repeat` }} />
+                  </span>
+                  Find Nearby Room
+                </button>
                 <LocatingStatus phase={find.phase} sending="Looking for rooms near you…" onCancel={find.cancel} />
                 {find.error && !find.busy ? <ErrorNotice error={find.error} /> : null}
                 {nearby && nearby.length === 0 ? <EmptyState title="No active rooms found nearby">Ask the host for the room code, or make sure their room page is open with location on.</EmptyState> : null}

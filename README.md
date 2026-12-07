@@ -16,6 +16,25 @@ The AI assistant is not part of this release. *Ringkasan (BM):* aplikasi web per
 
 Status and history: [docs/IMPLEMENTATION-STATUS.md](docs/IMPLEMENTATION-STATUS.md).
 
+## What is jalanTerus
+
+jalanTerus ("keep going") is a navigation app built for travelling **together**, not alone. Normal navigation apps guide one phone to one place. jalanTerus keeps a whole group on one plan:
+
+- everyone in a convoy sees the same route and each other's live positions;
+- the group decides changes with fair, timed votes;
+- anyone in trouble can raise an SOS to the whole convoy;
+- members can talk through live Walkie Talkie audio without stopping.
+
+**From Android to the web.** Our original target was a **native Android app**, because a native app gives the best performance for navigation (background GPS, steady audio, smooth maps). The **ILMUcode: Jom Bina Hackathon** asks for a *live link to your working product*, so we rebuilt jalanTerus as a **web app** that anyone can open from a link, with no install. We first developed it on a different stack, then moved it to this one (Next.js on Vercel with a Firebase backend). The product logic stayed the same: rooms, votes, stops, Co-Pilot and SOS. The browser limits this brings are listed under [Limits](#limits-browser-platform).
+
+## Who it's for
+
+**For anyone who travels together: Malaysian convoy groups, families, friends, and the driver and passenger in the same car.**
+
+- **Convoy groups.** Convoy trips are popular in Malaysia: *balik kampung*, club rides, holiday trips and events. jalanTerus keeps the whole group on one route with live positions, so nobody gets lost or left behind. Route changes go to a vote, and SOS and Walkie Talkie make the trip safer and smoother.
+- **Driver and passenger (Co-Pilot).** The passenger scans one QR code and can change the destination or plan the stops **directly** on their own phone. The driver's screen updates by itself, so nobody has to take the driver's phone. This helps most with last-minute changes, for example a couple who suddenly need to go somewhere else on the way.
+- **Solo drivers.** Plan a route with stops and drive it leg by leg, then hand it to a passenger with Co-Pilot at any time.
+
 ## How it works
 
 - **Website:** Next.js 16 (App Router) + React 19 + Tailwind v4, Google Maps via `@vis.gl/react-google-maps`.
