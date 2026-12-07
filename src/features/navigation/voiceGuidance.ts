@@ -50,9 +50,13 @@ export function nextAnnouncement(view: NavView, spoken: Set<string>, where: stri
 
 export type VoiceState = "unsupported" | "off" | "on" | "blocked";
 
+// English voices only. Never fall back to the phone's default voice: on many Malaysian phones that is a Malay voice
+// reading English text. With no English voice, say() sends lang "en-GB" and the phone's engine picks its own.
+// Some Android browsers report tags as "en_GB", so "_" counts as "-".
 function pickVoice(): SpeechSynthesisVoice | null {
   const vs = window.speechSynthesis.getVoices();
-  return vs.find((v) => v.lang === "en-GB") ?? vs.find((v) => v.lang.startsWith("en-")) ?? vs.find((v) => v.default) ?? null;
+  const tag = (v: SpeechSynthesisVoice) => v.lang.replace("_", "-");
+  return vs.find((v) => tag(v) === "en-GB") ?? vs.find((v) => tag(v).startsWith("en-")) ?? null;
 }
 
 const announceDucking = (on: boolean) => window.dispatchEvent(new CustomEvent(SPEECH_EVENT, { detail: on }));
