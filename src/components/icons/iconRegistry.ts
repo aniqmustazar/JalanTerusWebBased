@@ -18,6 +18,7 @@ export const ICONS = {
   sos: { src: "/icons/convoy/sos.png", w: 512, h: 512 },
   vote: { src: "/icons/convoy/vote.png", w: 512, h: 512 },
   walkie: { src: "/icons/convoy/walkie-talkie.png", w: 512, h: 512 },
+  findNearby: { src: "/icons/convoy/radar.png", w: 512, h: 512 },
   // Music (supplied artwork)
   music: { src: "/icons/music/spotify.png", w: 512, h: 512 },
   // Solo / Co-Pilot navigation (supplied artwork; the files show a pilot)

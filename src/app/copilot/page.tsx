@@ -8,6 +8,7 @@ import type { CopilotMeta, CopilotRoute, Place, TravelMode } from "@shared/types
 import { AppShell } from "@/components/AppShell";
 import { ImmersiveHeader, MapOverlay, MapShell, Sheet } from "@/components/MapShell";
 import { IconButton } from "@/components/icons/AppIcon";
+import { ICONS } from "@/components/icons/iconRegistry";
 import { Button, Card, Dialog, ErrorNotice, Notice, Pill, Segmented, Spinner, useCommand } from "@/components/ui";
 import { RequireAuth } from "@/features/auth/RequireAuth";
 import { DRIVER_SESSION_KEY, LeftoverStops, nextBase, stashCamera, stashSoloJourney, takeCamera, useCopilotSession, useDriverFixSharing, useDriverGuide } from "@/features/copilot/CopilotShared";
@@ -213,7 +214,14 @@ function Driver() {
       <div className="flex flex-col gap-4">
         <Notice tone="info" title="Co-Pilot is separate from convoy rooms">One passenger in your vehicle joins by scanning your QR. They can change the destination and stops directly; the route updates on both screens. Already navigating? Use the Co-Pilot button on the Solo map to keep your journey.</Notice>
         <Button size="lg" busy={cmd.busy} onClick={start}>Start Co-Pilot session (I am driving)</Button>
-        <Link href="/copilot/join" className="inline-flex min-h-12 items-center font-semibold text-primary underline">I am the passenger — scan the driver&apos;s QR</Link>
+        {/* Passenger entry: a big amber circle so it stands apart from the teal driver button. */}
+        <Link href="/copilot/join" className="press mx-auto mt-2 flex flex-col items-center gap-3 rounded-card p-2 text-center">
+          <span className="flex size-32 items-center justify-center rounded-full border-4 border-white bg-[#F6B531] shadow-[0_0_0_6px_rgb(217_130_43/0.35),0_8px_24px_rgb(20_46_43/0.25)] sm:size-36">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={ICONS.copilot.src} width={80} height={80} alt="" aria-hidden className="pointer-events-none select-none" draggable={false} />
+          </span>
+          <span className="text-heading font-bold text-ink">Scan The Driver&apos;s QR</span>
+        </Link>
         {cmd.error ? <ErrorNotice error={cmd.error} /> : null}
       </div>
     );

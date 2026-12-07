@@ -9,6 +9,7 @@ import type { CopilotRoute, LatLng, Place, RouteGeometry, TravelMode } from "@sh
 import { AppShell } from "@/components/AppShell";
 import { ImmersiveHeader, MapOverlay, MapShell, Sheet } from "@/components/MapShell";
 import { IconButton } from "@/components/icons/AppIcon";
+import { ICONS } from "@/components/icons/iconRegistry";
 import { Button, Card, Dialog, ErrorNotice, Notice, Segmented, useCommand } from "@/components/ui";
 import { RequireAuth } from "@/features/auth/RequireAuth";
 import { DRIVER_SESSION_KEY, readCopilotRoute, stashCamera, takeCamera, takeSoloJourney } from "@/features/copilot/CopilotShared";
@@ -297,7 +298,14 @@ function Solo() {
           <Card aria-label="Co-Pilot">
             <p className="font-semibold">Travelling with a passenger?</p>
             <p className="text-sm text-secondary">One passenger can change the destination and stops directly. Already navigating? Tap the Co-Pilot button on the map to keep your journey.</p>
-            <Link href="/copilot" className="mt-2 inline-flex min-h-12 items-center font-semibold text-primary underline">Start Co-Pilot</Link>
+            {/* Same amber Co-Pilot circle as the Co-Pilot passenger button, medium size for this card. */}
+            <Link href="/copilot" className="press mx-auto mt-3 flex w-fit flex-col items-center gap-2 rounded-card p-2 text-center">
+              <span className="flex size-20 items-center justify-center rounded-full border-[3px] border-white bg-[#F6B531] shadow-[0_0_0_4px_rgb(217_130_43/0.35),0_6px_16px_rgb(20_46_43/0.22)]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={ICONS.copilot.src} width={48} height={48} alt="" aria-hidden className="pointer-events-none select-none" draggable={false} />
+              </span>
+              <span className="font-bold text-ink">Start Co-Pilot</span>
+            </Link>
           </Card>
         </div>
       </div>

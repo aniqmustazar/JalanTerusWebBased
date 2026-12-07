@@ -1,5 +1,4 @@
 "use client";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { getRedirectResult, GoogleAuthProvider, linkWithPopup, linkWithRedirect } from "firebase/auth";
@@ -104,7 +103,7 @@ function Settings() {
   const providers = user?.providerData.map((p) => p.providerId) ?? [];
 
   return (
-    <AppShell title="More" subtitle="Account, notifications, music and privacy">
+    <AppShell title="More" subtitle="Account, notifications and privacy">
       <div className="flex flex-col gap-4">
         <Card aria-labelledby="acct-h">
           <h2 id="acct-h" className="text-heading font-bold">Account</h2>
@@ -126,17 +125,14 @@ function Settings() {
           {push.error ? <ErrorNotice error={push.error} /> : null}
         </Card>
 
-        <Card aria-labelledby="mus-h">
-          <h2 id="mus-h" className="text-heading font-bold">Music</h2>
-          <Link href="/music" className="inline-flex min-h-12 items-center font-semibold text-primary underline">Open my Spotify</Link>
-        </Card>
-
         <Card aria-labelledby="priv-h">
           <h2 id="priv-h" className="text-heading font-bold">Privacy and browser limits</h2>
           <ul className="list-disc pl-6 text-sm">
             <li>Only your latest location is stored, visible to active members of the room, and deleted when you leave or the room ends.</li>
+            <li>While you are an active member of a room, your location is shared. There is no Stop-sharing button: Leave the room to stop sharing.</li>
             <li>Location sharing works only while the page is open and visible; browsers do not share it in the background.</li>
-            <li>Walkie Talkie clips are recorded only while you hold the button, delivered privately, and deleted within minutes. There is no replay history.</li>
+            <li>Walkie Talkie is live room audio. Your microphone starts muted and is on only while you unmute it. Audio goes directly between phones and is never recorded or stored.</li>
+            <li>Spoken turn guidance uses your browser&apos;s own speech and never uses your microphone.</li>
             <li>SOS pushes are best effort. On iPhone, add jalanTerus to the Home Screen to receive them.</li>
             <li>Browsers cannot detect fake GPS, so the 100 m join rule protects honest users only.</li>
           </ul>
